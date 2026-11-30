@@ -1,37 +1,43 @@
 <template>
-  <div class="history-item" :class="{ active: isActive }" @click="$emit('select')">
+  <div
+    class="history-item"
+    :class="{ active: isActive }"
+    @click="$emit('select')"
+    @contextmenu.prevent.stop="requestDeleteRound"
+  >
     <div class="history-header">
       <div class="history-labels">
         <span class="history-tag">{{ isWritable ? '后台当前' : '只读查看' }}</span>
         <span class="round-label">{{ roundLabel }}</span>
       </div>
-      <div class="menu-trigger" @click.stop="toggleMenu" ref="menuTriggerRef">
-        <Icon name="more-vertical" :size="14" class="dots-icon" />
+      <div class="history-card-actions" @click.stop>
+        <button
+          v-if="deletable"
+          v-show="roundDeletable"
+          type="button"
+          class="card-action-btn card-delete-btn"
+          :aria-label="`删除 ${roundLabel} 记录`"
+          title="删除此轮记录"
+          @click="requestDeleteRound"
+        >
+          <Icon name="trash" :size="13" />
+        </button>
       </div>
     </div>
-    <div class="history-preview" v-html="previewHtml"></div>
-    <div class="history-time">{{ time }}</div>
-  </div>
-
-  <Teleport to="body">
-    <Transition name="menu-fade">
-      <div v-if="menuOpen" class="history-menu" :style="menuStyle" @click.stop>
-        <div class="menu-item" @click="handleExportImage">
-          <Icon name="image" :size="15" />
-          <span>导出此会话为图片</span>
-        </div>
-        <div v-if="deletable" class="menu-divider"></div>
-        <div v-if="deletable" class="menu-item danger" @click="handleDelete">
-          <Icon name="trash" :size="15" />
-          <span>删除此会话</span>
-        </div>
+    <div class="history-preview" :title="previewText">{{ previewText }}</div>
+    <div v-if="confirmDeleteRound" class="history-confirm" @click.stop>
+      <span>删除{{ roundLabel }}？</span>
+      <div class="history-confirm-actions">
+        <button type="button" class="confirm-danger" @click="confirmRemoveRound">删除</button>
+        <button type="button" class="confirm-cancel" @click="confirmDeleteRound = false">取消</button>
       </div>
-    </Transition>
-  </Teleport>
+    </div>
+    <div v-else class="history-time">{{ time }}</div>
+  </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 
 const props = defineProps({
@@ -41,35 +47,25 @@ const props = defineProps({
   isFirst: { type: Boolean, default: false },
   isWritable: { type: Boolean, default: false },
   deletable: { type: Boolean, default: true },
-  previewHtml: { type: String, default: '' },
+  roundDeletable: { type: Boolean, default: true },
   roundLabel: { type: String, default: '第 1 轮' }
 })
 
-const emit = defineEmits(['select', 'delete', 'export-image'])
+const previewText = computed(() => String(props.summary || '').trim() || '暂无内容')
 
-const menuOpen = ref(false)
-const menuTriggerRef = ref(null)
-const menuStyle = reactive({ top: '0px', left: '0px' })
+const emit = defineEmits(['select', 'delete-round'])
 
-function toggleMenu() {
-  if (!menuOpen.value && menuTriggerRef.value) {
-    const rect = menuTriggerRef.value.getBoundingClientRect()
-    menuStyle.top = `${rect.top}px`
-    menuStyle.left = `${rect.right + 8}px`
-  }
-  menuOpen.value = !menuOpen.value
+const confirmDeleteRound = ref(false)
+
+function requestDeleteRound() {
+  if (!props.deletable || !props.roundDeletable) return
+  confirmDeleteRound.value = true
 }
 
-function closeMenu() { menuOpen.value = false }
-function handleDelete() { emit('delete'); closeMenu() }
-function handleExportImage() { emit('export-image'); closeMenu() }
-
-function handleClickOutside(event) {
-  if (menuTriggerRef.value && !menuTriggerRef.value.contains(event.target)) closeMenu()
+function confirmRemoveRound() {
+  confirmDeleteRound.value = false
+  emit('delete-round')
 }
-
-onMounted(() => { document.addEventListener('click', handleClickOutside) })
-onUnmounted(() => { document.removeEventListener('click', handleClickOutside) })
 </script>
 
 <style scoped>
@@ -81,8 +77,10 @@ onUnmounted(() => { document.removeEventListener('click', handleClickOutside) })
   transition: all var(--duration-fast) ease;
   border: 1px solid var(--border-subtle);
   position: relative;
-  overflow: visible;
-  max-height: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  overflow: hidden;
 }
 .history-item::before {
   content: '';
@@ -110,7 +108,7 @@ onUnmounted(() => { document.removeEventListener('click', handleClickOutside) })
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: var(--sp-2);
+  gap: 4px;
 }
 .history-tag {
   font-size: var(--text-xs);
@@ -120,6 +118,7 @@ onUnmounted(() => { document.removeEventListener('click', handleClickOutside) })
   color: var(--text-muted);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.3px;
+  white-space: nowrap;
 }
 .history-item.active .history-tag {
   background: var(--accent-muted);
@@ -140,78 +139,83 @@ onUnmounted(() => { document.removeEventListener('click', handleClickOutside) })
   font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
+.history-card-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.card-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all var(--duration-fast) ease;
+}
+.card-delete-btn:hover {
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--color-error);
+}
+.card-action-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .history-preview {
   font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
-  line-height: var(--leading-normal);
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .history-time {
   font-size: var(--text-xs);
   color: var(--text-muted);
-  margin-top: var(--sp-2);
   text-align: right;
   font-family: var(--font-mono);
+  flex-shrink: 0;
 }
-
-/* Menu trigger */
-.menu-trigger { position: relative; }
-.dots-icon {
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: var(--sp-1);
-  border-radius: var(--radius-sm);
-  transition: all var(--duration-fast) ease;
-}
-.dots-icon:hover {
-  color: var(--text-primary);
-}
-
-/* Context menu */
-.history-menu {
-  position: fixed;
-  background: var(--surface-popover);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  z-index: var(--z-tooltip);
-  min-width: 160px;
-  padding: var(--sp-1);
-  backdrop-filter: blur(16px);
-}
-.menu-item {
+.history-confirm {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--duration-fast) ease;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
   border-radius: var(--radius-sm);
+  background: var(--error-bg);
+  border: 1px solid var(--error-border);
+  font-size: 11px;
+  color: var(--color-error);
 }
-.menu-item:hover {
-  background: var(--surface-card-hover);
+.history-confirm-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.history-confirm button {
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-popover);
   color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
 }
-.menu-item.danger { color: var(--color-error); }
-.menu-item.danger:hover { background: var(--error-bg); }
-.menu-divider {
-  height: 1px;
-  background: var(--border-subtle);
-  margin: var(--sp-1) 0;
-}
-
-/* Menu transition */
-.menu-fade-enter-active, .menu-fade-leave-active {
-  transition: all 0.2s var(--ease-out);
-}
-.menu-fade-enter-from, .menu-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.96);
+.history-confirm button.confirm-danger {
+  border-color: var(--color-error);
+  background: var(--color-error);
+  color: #fff;
 }
 </style>

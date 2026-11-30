@@ -15,9 +15,14 @@
           tabindex="-1"
         >
           <header class="qb-export-header">
-            <div>
-              <h2 id="qb-export-title">导出题库</h2>
-              <p>确认本次分段的信息和输出方式；取消不会封存分段，也不会调用模型。</p>
+            <div class="qb-export-header-copy">
+              <div class="qb-export-title-row">
+                <h2 id="qb-export-title">导出题库</h2>
+                <span v-if="!bank.exportLoading" class="qb-export-pill">
+                  {{ bank.exportDraft.count }} 次提交 · {{ formatTime(bank.exportDraft.startedAt) }}
+                </span>
+              </div>
+              <p>复用当前分段命名，导出前可随时修改；取消不会封存或调用模型。</p>
             </div>
             <button
               class="qb-icon-button"
@@ -36,156 +41,185 @@
           </div>
 
           <form v-else class="qb-export-form" @submit.prevent="bank.submitExport">
-            <div class="qb-export-summary">
-              <span><strong>{{ bank.exportDraft.count }}</strong> 次提交</span>
-              <span>{{ formatTime(bank.exportDraft.startedAt) }}</span>
-              <span class="qb-export-id">{{ bank.exportDraft.sessionId }}</span>
-            </div>
+            <div class="qb-export-scroll">
+              <!-- 1. 题库名称（复用分段命名，次要字段可折叠） -->
+              <section class="qb-export-block">
+                <label class="qb-field">
+                  <span class="qb-field-heading">
+                    <strong>题库名称</strong>
+                    <span class="qb-heading-links">
+                      <button
+                        v-if="bank.exportNameEdited"
+                        type="button"
+                        class="qb-link-button"
+                        :disabled="formLocked"
+                        @click="bank.restoreAutomaticExportName"
+                      >恢复自动命名</button>
+                      <button
+                        type="button"
+                        class="qb-link-button"
+                        :disabled="formLocked"
+                        @click="showMetaFields = !showMetaFields"
+                      >{{ showMetaFields ? '收起单位 / 题型' : '编辑单位 / 出题方 / 题型' }}</button>
+                    </span>
+                  </span>
+                  <input
+                    :value="bank.exportDraft.name"
+                    maxlength="120"
+                    placeholder="例如：华为销服英语"
+                    :disabled="formLocked"
+                    @input="bank.setExportName($event.target.value)"
+                  />
+                </label>
 
-            <label class="qb-organize-switch" :class="{ enabled: bank.exportDraft.autoOrganize }">
-              <input
-                v-model="bank.exportDraft.autoOrganize"
-                type="checkbox"
-                :disabled="formLocked"
-              />
-              <span>
-                <strong>本次调用模型整理</strong>
-                <small v-if="bank.exportDraft.autoOrganize">
-                  先整理并生成待核对建议；最终确认导出不会再次调用模型。
-                </small>
-                <small v-else>
-                  只在本地生成原始记录和全部截图，不调用模型，也不生成整理试卷。
-                </small>
-              </span>
-            </label>
-
-            <section v-if="bank.exportDraft.autoOrganize" class="qb-suggestion-card" aria-live="polite">
-              <div class="qb-suggestion-heading">
-                <strong>模型元数据建议（待核对）</strong>
-                <span v-if="bank.status.organizing">整理中 {{ bank.status.progress?.done || 0 }}/{{ bank.status.progress?.total || 0 }}</span>
-                <span v-else-if="organizeOutcome === 'complete'">准备完成</span>
-                <span v-else-if="organizeOutcome === 'partial'">部分完成</span>
-                <span v-else-if="organizeOutcome === 'all_failed'">全部整理失败</span>
-                <span v-else-if="organizeOutcome === 'no_eligible'">无可整理记录</span>
-                <span v-else>待整理 {{ bank.exportDraft.pendingOrganize }} 条</span>
-              </div>
-              <template v-if="bank.exportDraft.metadataSuggestion">
-                <div class="qb-suggestion-values">
-                  <span>单位：{{ bank.exportDraft.metadataSuggestion.company || '未识别' }}</span>
-                  <span>出题方：{{ bank.exportDraft.metadataSuggestion.issuer || '未识别' }}</span>
-                  <span>题型：{{ bank.exportDraft.metadataSuggestion.type || '未识别' }}</span>
+                <div v-if="!showMetaFields" class="qb-meta-chips">
+                  <span v-if="bank.exportDraft.company">单位：{{ bank.exportDraft.company }}</span>
+                  <span v-if="bank.exportDraft.issuer">出题方：{{ bank.exportDraft.issuer }}</span>
+                  <span>题型：{{ bank.exportDraft.type || '综合笔试' }}</span>
                 </div>
-                <p v-if="bank.exportDraft.metadataSuggestion.reviewNote">{{ bank.exportDraft.metadataSuggestion.reviewNote }}</p>
-              </template>
-              <p v-else-if="bank.exportDraft.organizeReady">没有可用的元数据建议，请人工核对并填写下方字段。</p>
-              <p v-if="bank.exportDraft.suggestionConflict" class="qb-suggestion-warning">不同提交给出的建议存在冲突，请以截图和原答案为准人工确认。</p>
-              <p v-if="organizeOutcome === 'partial'" class="qb-suggestion-warning">
-                已整理 {{ bank.exportDraft.organizedRecords }} 条记录，失败 {{ bank.exportDraft.failedOrganize }} 条，共 {{ bank.exportDraft.structuredQuestions }} 道题。可只重试失败记录，或明确导出已有整理结果。
-              </p>
-              <p v-else-if="organizeOutcome === 'all_failed'" class="qb-suggestion-warning">
-                全部整理失败，当前不能生成整理稿；原稿仍完整保留。
-              </p>
-              <p v-else-if="organizeOutcome === 'no_eligible'" class="qb-suggestion-warning">
-                当前没有可整理的已完成记录，只能导出原稿。
-              </p>
-              <div v-if="!bank.status.organizing && ['partial', 'all_failed', 'no_eligible'].includes(organizeOutcome)" class="qb-recovery-actions">
-                <button
-                  v-if="bank.exportDraft.failedOrganize > 0"
-                  type="button"
-                  :disabled="formLocked"
-                  @click="bank.retryFailedExport"
-                >只重试失败记录</button>
-                <button
-                  v-if="organizeOutcome === 'partial'"
-                  type="button"
-                  :disabled="formLocked"
-                  @click="bank.exportPartialResults"
-                >导出已有整理结果</button>
-                <button
-                  type="button"
-                  :disabled="formLocked"
-                  @click="bank.useRawOnlyExport"
-                >改为仅原稿</button>
-              </div>
-              <p v-if="bank.status.organizing">关闭窗口不会取消整理；已完成结果会保存在该分段中。</p>
-            </section>
 
-            <div class="qb-field-grid qb-field-grid-three">
-              <label class="qb-field">
-                <span>招聘单位（可选）</span>
-                <input
-                  :value="bank.exportDraft.company"
-                  maxlength="120"
-                  placeholder="不明确时可留空"
-                  :disabled="formLocked"
-                  @input="bank.setExportCompany($event.target.value)"
-                />
-              </label>
-              <label class="qb-field">
-                <span>出题方（可选）</span>
-                <input
-                  :value="bank.exportDraft.issuer"
-                  maxlength="120"
-                  placeholder="例如：测评机构"
-                  :disabled="formLocked"
-                  @input="bank.setExportIssuer($event.target.value)"
-                />
-              </label>
-              <label class="qb-field">
-                <span>题目类型</span>
-                <input
-                  :value="bank.exportDraft.type"
-                  maxlength="120"
-                  placeholder="例如：行测、编程与算法"
-                  :disabled="formLocked"
-                  @input="bank.setExportType($event.target.value)"
-                />
-              </label>
+                <div v-show="showMetaFields" class="qb-field-grid qb-field-grid-three">
+                  <label class="qb-field">
+                    <span>招聘单位（可选）</span>
+                    <input
+                      :value="bank.exportDraft.company"
+                      maxlength="120"
+                      placeholder="不明确时可留空"
+                      :disabled="formLocked"
+                      @input="bank.setExportCompany($event.target.value)"
+                    />
+                  </label>
+                  <label class="qb-field">
+                    <span>出题方（可选）</span>
+                    <input
+                      :value="bank.exportDraft.issuer"
+                      maxlength="120"
+                      placeholder="例如：测评机构"
+                      :disabled="formLocked"
+                      @input="bank.setExportIssuer($event.target.value)"
+                    />
+                  </label>
+                  <label class="qb-field">
+                    <span>题目类型</span>
+                    <input
+                      :value="bank.exportDraft.type"
+                      maxlength="120"
+                      placeholder="例如：行测、编程与算法"
+                      :disabled="formLocked"
+                      @input="bank.setExportType($event.target.value)"
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <!-- 2. 合并后的单一整理与导出模式卡片 -->
+              <section class="qb-mode-card" :class="{ enabled: bank.exportDraft.autoOrganize }" aria-live="polite">
+                <label class="qb-mode-toggle">
+                  <input
+                    v-model="bank.exportDraft.autoOrganize"
+                    type="checkbox"
+                    :disabled="formLocked"
+                  />
+                  <span class="qb-mode-copy">
+                    <strong>调用模型整理（提取题目与答案生成 Markdown 题库）</strong>
+                    <small v-if="bank.exportDraft.autoOrganize">
+                      先提取整理并生成建议；最终确认导出不会再次调用模型。
+                    </small>
+                    <small v-else>
+                      仅本地保存原始记录与全部截图，不调用模型。
+                    </small>
+                  </span>
+                  <span v-if="bank.exportDraft.autoOrganize" class="qb-status-badge" :class="statusBadgeClass">
+                    <template v-if="bank.status.organizing">整理中 {{ bank.status.progress?.done || 0 }}/{{ bank.status.progress?.total || 0 }}</template>
+                    <template v-else-if="organizeOutcome === 'complete'">已就绪 · {{ bank.exportDraft.structuredQuestions }} 题</template>
+                    <template v-else-if="organizeOutcome === 'partial'">部分完成</template>
+                    <template v-else-if="organizeOutcome === 'all_failed'">全部整理失败</template>
+                    <template v-else-if="organizeOutcome === 'no_eligible'">无可整理记录</template>
+                    <template v-else>待整理 {{ bank.exportDraft.pendingOrganize }} 条</template>
+                  </span>
+                </label>
+
+                <div v-if="bank.exportDraft.autoOrganize && hasOrganizeDetails" class="qb-mode-details">
+                  <div v-if="bank.status.organizing && bank.status.operation === 'organizing'" class="qb-export-progress">
+                    <div class="qb-export-progress-track"><span :style="{ width: organizeProgressWidth }"></span></div>
+                    <button
+                      type="button"
+                      class="qb-export-cancel-btn"
+                      :disabled="bank.working"
+                      @click="bank.cancelOrganizing"
+                    >取消整理</button>
+                  </div>
+
+                  <div v-if="bank.exportDraft.metadataSuggestion" class="qb-suggestion-compact">
+                    <strong>模型元数据建议（待核对）</strong>
+                    <div class="qb-suggestion-values">
+                      <span>单位：{{ bank.exportDraft.metadataSuggestion.company || '未识别' }}</span>
+                      <span>出题方：{{ bank.exportDraft.metadataSuggestion.issuer || '未识别' }}</span>
+                      <span>题型：{{ bank.exportDraft.metadataSuggestion.type || '未识别' }}</span>
+                    </div>
+                    <p v-if="bank.exportDraft.metadataSuggestion.reviewNote">{{ bank.exportDraft.metadataSuggestion.reviewNote }}</p>
+                  </div>
+
+                  <p v-if="bank.exportDraft.suggestionConflict" class="qb-suggestion-warning">不同提交给出的建议存在冲突，请人工确认上方字段。</p>
+                  <p v-if="organizeOutcome === 'partial'" class="qb-suggestion-warning">
+                    已整理 {{ bank.exportDraft.organizedRecords }} 条记录，失败 {{ bank.exportDraft.failedOrganize }} 条，共 {{ bank.exportDraft.structuredQuestions }} 道题。可只重试失败记录，或导出已有整理结果。
+                  </p>
+                  <p v-else-if="organizeOutcome === 'all_failed'" class="qb-suggestion-warning">
+                    全部整理失败，当前不能生成整理稿；原稿仍完整保留。
+                  </p>
+                  <p v-else-if="organizeOutcome === 'no_eligible'" class="qb-suggestion-warning">
+                    当前没有可整理的已完成记录，只能导出原稿。
+                  </p>
+
+                  <div v-if="!bank.status.organizing && ['partial', 'all_failed', 'no_eligible'].includes(organizeOutcome)" class="qb-recovery-actions">
+                    <button
+                      v-if="bank.exportDraft.failedOrganize > 0"
+                      type="button"
+                      :disabled="formLocked"
+                      @click="bank.retryFailedExport"
+                    >只重试失败记录</button>
+                    <button
+                      v-if="organizeOutcome === 'partial'"
+                      type="button"
+                      :disabled="formLocked"
+                      @click="bank.exportPartialResults"
+                    >导出已有整理结果</button>
+                    <button
+                      type="button"
+                      :disabled="formLocked"
+                      @click="bank.useRawOnlyExport"
+                    >改为仅原稿</button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 3. 导出目录与预计输出 -->
+              <section class="qb-export-block">
+                <div class="qb-field">
+                  <span class="qb-field-heading">
+                    <strong>导出位置</strong>
+                    <small>仅本次生效，不改默认目录</small>
+                  </span>
+                  <div class="qb-directory-row">
+                    <code>{{ bank.exportDraft.directory || '尚未选择' }}</code>
+                    <button
+                      type="button"
+                      :disabled="bank.exportDirectorySelecting || formLocked"
+                      @click="bank.selectExportDirectory"
+                    >
+                      {{ bank.exportDirectorySelecting ? '选择中…' : '修改位置' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="qb-output-preview">
+                  <span><strong>预计输出：</strong>{{ bank.exportExpectedFile }}</span>
+                  <small>自动创建新版本目录不覆盖旧导出；整理稿按每道题紧跟参考答案和解析排版。</small>
+                </div>
+              </section>
+
+              <p v-if="bank.exportError" class="qb-export-error" role="alert">{{ bank.exportError }}</p>
             </div>
-
-            <label class="qb-field">
-              <span class="qb-field-heading">
-                <span>题库名称</span>
-                <button
-                  v-if="bank.exportNameEdited"
-                  type="button"
-                  class="qb-link-button"
-                  :disabled="formLocked"
-                  @click="bank.restoreAutomaticExportName"
-                >恢复自动命名</button>
-              </span>
-              <input
-                :value="bank.exportDraft.name"
-                maxlength="120"
-                placeholder="例如：招商银行_测评机构_行测"
-                :disabled="formLocked"
-                @input="bank.setExportName($event.target.value)"
-              />
-              <small>默认按“招聘单位_出题方_题型”生成；单位和出题方均为空时使用稳定编号。模型建议只有人工确认后才会写入权威元数据。</small>
-            </label>
-
-            <div class="qb-field">
-              <span>本次导出位置</span>
-              <div class="qb-directory-row">
-                <code>{{ bank.exportDraft.directory || '尚未选择' }}</code>
-                <button
-                  type="button"
-                  :disabled="bank.exportDirectorySelecting || formLocked"
-                  @click="bank.selectExportDirectory"
-                >
-                  {{ bank.exportDirectorySelecting ? '选择中…' : '修改位置' }}
-                </button>
-              </div>
-              <small>仅影响本次导出，不会修改设置中的默认目录。</small>
-            </div>
-
-            <div class="qb-output-preview">
-              <strong>预计输出</strong>
-              <span>{{ bank.exportExpectedFile }}</span>
-              <small>每次导出创建新的版本目录，不覆盖旧记录；整理稿按每道题紧跟参考答案和解析排版，不包含图片。</small>
-            </div>
-
-            <p v-if="bank.exportError" class="qb-export-error" role="alert">{{ bank.exportError }}</p>
 
             <footer class="qb-export-actions">
               <button
@@ -217,14 +251,31 @@ import { useQuestionBankStore } from '../stores/questionbank'
 
 const bank = useQuestionBankStore()
 const dialog = ref(null)
+const showMetaFields = ref(false)
 
 const formLocked = computed(() => bank.exportSubmitting || bank.status.organizing)
+const organizeProgressWidth = computed(() => {
+  const total = Number(bank.status.progress?.total || 0)
+  const done = Number(bank.status.progress?.done || 0)
+  return total > 0 ? `${Math.min(100, Math.round((done / total) * 100))}%` : '0%'
+})
 const organizeOutcome = computed(() => {
   const outcome = bank.exportDraft.organizeOutcome || 'pending'
   if (bank.exportDraft.organizeReady && outcome === 'pending' && bank.exportDraft.pendingOrganize === 0) {
     return bank.exportDraft.failedOrganize > 0 ? 'partial' : 'complete'
   }
   return outcome
+})
+const hasOrganizeDetails = computed(() => Boolean(
+  (bank.status.organizing && bank.status.operation === 'organizing') ||
+  bank.exportDraft.metadataSuggestion ||
+  bank.exportDraft.suggestionConflict ||
+  ['partial', 'all_failed', 'no_eligible'].includes(organizeOutcome.value)
+))
+const statusBadgeClass = computed(() => {
+  if (organizeOutcome.value === 'complete') return 'ready'
+  if (['all_failed', 'partial', 'no_eligible'].includes(organizeOutcome.value)) return 'warn'
+  return ''
 })
 const submitDisabled = computed(() => (
   formLocked.value ||
@@ -251,8 +302,12 @@ function formatTime(value) {
 
 watch(() => bank.exportVisible, async (visible) => {
   if (!visible) return
+  showMetaFields.value = false
   await nextTick()
   dialog.value?.focus()
+})
+watch(() => bank.exportDraft.suggestionConflict, (conflict) => {
+  if (conflict) showMetaFields.value = true
 })
 </script>
 
@@ -264,15 +319,15 @@ watch(() => bank.exportVisible, async (visible) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1rem;
+  padding: .9rem;
   pointer-events: auto;
   background: var(--surface-overlay, rgba(0, 0, 0, 0.55));
   backdrop-filter: blur(7px);
 }
 
 .qb-export-dialog {
-  width: min(620px, 100%);
-  max-height: 90vh;
+  width: min(580px, 100%);
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -288,145 +343,230 @@ watch(() => bank.exportVisible, async (visible) => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
-  padding: 1.1rem 1.25rem;
+  gap: .85rem;
+  padding: .95rem 1.15rem .8rem;
   border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
-.qb-export-header h2 { margin: 0 0 .3rem; font-size: 1.1rem; }
-.qb-export-header p { margin: 0; color: var(--text-secondary); font-size: .78rem; line-height: 1.55; }
-.qb-icon-button { display: flex; padding: .35rem; flex-shrink: 0; }
+.qb-export-header-copy { min-width: 0; }
+.qb-export-title-row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.qb-export-header h2 { margin: 0; font-size: 1.05rem; }
+.qb-export-pill {
+  padding: .14rem .5rem;
+  border-radius: var(--radius-full);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: .72rem;
+}
+.qb-export-header p { margin: .25rem 0 0; color: var(--text-secondary); font-size: .76rem; line-height: 1.45; }
+.qb-icon-button { display: flex; padding: .3rem; flex-shrink: 0; }
 
 .qb-export-loading {
-  min-height: 240px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: .6rem;
+  padding: 2.2rem 1.25rem;
   color: var(--text-secondary);
-  font-size: .85rem;
+  font-size: .84rem;
 }
 
 .qb-export-form {
-  padding: 1rem 1.25rem 1.2rem;
-  overflow-y: auto;
-}
-
-.qb-export-summary {
   display: flex;
-  align-items: center;
-  gap: .55rem;
-  flex-wrap: wrap;
-  padding: .65rem .75rem;
-  margin-bottom: 1rem;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--surface-card);
-  color: var(--text-secondary);
-  font-size: .75rem;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
 }
-.qb-export-summary span + span::before { content: '·'; margin-right: .55rem; color: var(--text-muted); }
-.qb-export-summary strong { color: var(--accent); }
-.qb-export-id { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.qb-field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-.qb-field-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.qb-field { display: flex; flex-direction: column; gap: .4rem; margin-bottom: .9rem; }
-.qb-field > span { font-size: .8rem; font-weight: 650; }
-.qb-field-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
-.qb-link-button { padding: .15rem 0; border: 0; background: transparent; color: var(--accent); font-size: .72rem; }
-.qb-field small, .qb-organize-switch small, .qb-output-preview small { color: var(--text-muted); font-size: .72rem; line-height: 1.55; }
+.qb-export-scroll {
+  padding: .9rem 1.15rem;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: .8rem;
+}
 
-input {
+.qb-export-block {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+}
+
+.qb-field {
+  display: flex;
+  flex-direction: column;
+  gap: .32rem;
+  font-size: .78rem;
+}
+
+.qb-field strong { color: var(--text-primary); font-size: .8rem; }
+.qb-field small { color: var(--text-muted); font-size: .72rem; }
+.qb-field-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.qb-heading-links { display: flex; align-items: center; gap: .6rem; }
+.qb-link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: .73rem;
+}
+.qb-link-button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+
+.qb-field input {
   width: 100%;
   box-sizing: border-box;
-  padding: .58rem .7rem;
+  padding: .5rem .68rem;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  outline: none;
+  border-radius: var(--radius-md);
   background: var(--surface-input);
   color: var(--text-primary);
-  font-size: .82rem;
+  font-size: .84rem;
 }
-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-muted); }
+.qb-field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.qb-directory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .55rem; }
-.qb-directory-row code {
-  min-height: 38px;
+.qb-meta-chips {
   display: flex;
-  align-items: center;
-  padding: .5rem .65rem;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--surface-input);
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.qb-meta-chips span {
+  padding: .16rem .5rem;
+  border-radius: var(--radius-full);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: .72rem;
 }
 
-.qb-organize-switch {
-  display: flex;
-  align-items: flex-start;
-  gap: .65rem;
-  padding: .8rem;
-  margin-bottom: .9rem;
+.qb-field-grid-three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .55rem;
+}
+
+.qb-mode-card {
+  padding: .7rem .8rem;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+}
+.qb-mode-card.enabled {
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
+}
+
+.qb-mode-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
   cursor: pointer;
 }
-.qb-organize-switch.enabled { border-color: var(--warning-border); background: var(--warning-bg); }
-.qb-organize-switch input { width: auto; margin-top: .18rem; accent-color: var(--accent); }
-.qb-organize-switch span { display: flex; flex-direction: column; gap: .25rem; }
-.qb-organize-switch strong { font-size: .82rem; }
-.qb-organize-switch.enabled small { color: var(--color-warning); }
+.qb-mode-toggle input { margin-top: .18rem; flex-shrink: 0; }
+.qb-mode-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.qb-mode-copy strong { font-size: .8rem; color: var(--text-primary); }
+.qb-mode-copy small { font-size: .72rem; color: var(--text-secondary); line-height: 1.4; }
 
-
-.qb-suggestion-card {
-  margin-bottom: .9rem;
-  padding: .75rem;
-  border: 1px solid var(--warning-border);
-  border-radius: var(--radius-md);
-  background: var(--warning-bg);
-  font-size: .75rem;
+.qb-status-badge {
+  flex-shrink: 0;
+  padding: .16rem .48rem;
+  border-radius: var(--radius-full);
+  background: var(--surface-popover);
+  border: 1px solid var(--border-default);
+  color: var(--accent);
+  font-size: .7rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.qb-suggestion-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
-.qb-suggestion-heading span { color: var(--color-warning); }
-.qb-suggestion-values { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-top: .55rem; }
-.qb-suggestion-card p { margin: .45rem 0 0; color: var(--text-secondary); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.qb-suggestion-card .qb-suggestion-warning { color: var(--color-warning); font-weight: 600; }
-.qb-recovery-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .65rem; }
-.qb-recovery-actions button { background: var(--surface-card); }
+.qb-status-badge.ready { color: var(--color-success, #16a34a); border-color: var(--color-success, #16a34a); }
+.qb-status-badge.warn { color: var(--color-warning); border-color: var(--warning-border); }
+
+.qb-mode-details {
+  padding-top: .5rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  font-size: .74rem;
+}
+
+.qb-suggestion-compact strong { display: block; font-size: .74rem; color: var(--text-primary); }
+.qb-suggestion-values { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin-top: .25rem; color: var(--text-secondary); }
+.qb-mode-details p { margin: 0; color: var(--text-secondary); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qb-mode-details .qb-suggestion-warning { color: var(--color-warning); font-weight: 600; }
+
+.qb-export-progress { display: flex; align-items: center; gap: .55rem; }
+.qb-export-progress-track { flex: 1; height: 6px; overflow: hidden; border-radius: var(--radius-full); background: var(--border-default); }
+.qb-export-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s ease; }
+.qb-export-cancel-btn { padding: .24rem .5rem; font-size: .72rem; background: var(--surface-popover); }
+
+.qb-recovery-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.qb-recovery-actions button { padding: .35rem .6rem; font-size: .74rem; background: var(--surface-popover); }
+
+.qb-directory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  align-items: center;
+}
+.qb-directory-row code {
+  padding: .46rem .65rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: .75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .qb-output-preview {
   display: flex;
   flex-direction: column;
-  gap: .25rem;
-  padding: .75rem;
+  gap: .18rem;
+  padding: .55rem .7rem;
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-sm);
-  background: var(--accent-muted);
-  font-size: .78rem;
+  background: var(--surface-card);
+  font-size: .75rem;
+  color: var(--text-primary);
 }
+.qb-output-preview small { color: var(--text-muted); font-size: .71rem; }
 
 .qb-export-error {
-  padding: .7rem;
-  margin: .8rem 0 0;
+  padding: .6rem .75rem;
+  margin: 0;
   border: 1px solid var(--error-border);
   border-radius: var(--radius-sm);
   background: var(--error-bg);
   color: var(--color-error);
-  font-size: .78rem;
+  font-size: .76rem;
   overflow-wrap: anywhere;
 }
 
-.qb-export-actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1rem; }
+.qb-export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .55rem;
+  padding: .75rem 1.15rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-popover);
+  flex-shrink: 0;
+}
+
 button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: .35rem;
-  padding: .55rem .8rem;
+  padding: .48rem .8rem;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--surface-card);
@@ -437,9 +577,9 @@ button {
 button:hover:not(:disabled) { background: var(--surface-card-hover); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
-.qb-primary { min-width: 145px; border-color: var(--accent); background: var(--accent); color: white; }
+.qb-primary { min-width: 140px; border-color: var(--accent); background: var(--accent); color: white; font-weight: 500; }
 .qb-primary:hover:not(:disabled) { background: var(--accent-hover); }
-.qb-secondary { min-width: 70px; }
+.qb-secondary { min-width: 68px; }
 
 .qb-export-fade-enter-active { transition: opacity .2s var(--ease-out); }
 .qb-export-fade-leave-active { transition: opacity .15s ease-in; }
@@ -450,9 +590,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 560px) {
   .qb-export-overlay { align-items: flex-start; padding: .6rem; }
   .qb-export-dialog { max-height: calc(100vh - 1.2rem); }
-  .qb-field-grid, .qb-field-grid-three, .qb-directory-row { grid-template-columns: 1fr; }
+  .qb-field-grid-three, .qb-directory-row { grid-template-columns: 1fr; }
   .qb-export-actions { flex-direction: column-reverse; }
   .qb-export-actions button { width: 100%; }
-  .qb-export-id { display: none; }
 }
 </style>

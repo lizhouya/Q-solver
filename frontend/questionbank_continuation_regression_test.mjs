@@ -293,7 +293,7 @@ assert.ok(solveView.includes(':deletable="!(entry.parent.isWritable && (solution
 
 const historyItem = fs.readFileSync(new URL('./src/components/HistoryItem.vue', import.meta.url), 'utf8')
 assert.ok(historyItem.includes("isWritable ? '后台当前' : '只读查看'"))
-assert.ok(historyItem.includes('v-if="deletable" class="menu-item danger"'))
+assert.ok(historyItem.includes('v-if="deletable"') && historyItem.includes('card-delete-btn'))
 
 const screenshots = fs.readFileSync(new URL('./src/components/RoundScreenshots.vue', import.meta.url), 'utf8')
 assert.ok(screenshots.includes('v-for="image in round.images"'))

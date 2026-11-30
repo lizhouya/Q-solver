@@ -9,6 +9,8 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"Q-Solver/pkg/llm"
@@ -225,18 +227,22 @@ func (s *Store) organizeSession(ctx context.Context, id string, provider llm.Pro
 		return fmt.Errorf("请先封存分段并保存原稿")
 	}
 
-	progress := Progress{}
+	const maxOrganizeWorkers = 3
+
+	targets := make([]Record, 0, len(snapshot.Records))
 	for _, record := range snapshot.Records {
 		if selected(record) {
-			progress.Total++
+			targets = append(targets, record)
 		}
 	}
-	notify := func() {
+	progress := Progress{Total: len(targets)}
+	var progressMu sync.Mutex
+	notify := func(p Progress) {
 		if onProgress != nil {
-			onProgress(progress)
+			onProgress(p)
 		}
 	}
-	notify()
+	notify(progress)
 	if progress.Total == 0 {
 		return nil
 	}
@@ -244,48 +250,109 @@ func (s *Store) organizeSession(ctx context.Context, id string, provider llm.Pro
 		return fmt.Errorf("未配置整理模型")
 	}
 
-	for _, record := range snapshot.Records {
-		if !selected(record) {
-			continue
+	workCtx, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+
+	workerCount := maxOrganizeWorkers
+	if len(targets) < workerCount {
+		workerCount = len(targets)
+	}
+
+	jobs := make(chan Record)
+	var stopFlag atomic.Bool
+	var fatalErrMu sync.Mutex
+	var fatalErr error
+	setFatalErr := func(err error) {
+		if err == nil {
+			return
 		}
-		if err = ctx.Err(); err != nil {
-			return err
+		fatalErrMu.Lock()
+		if fatalErr == nil {
+			fatalErr = err
 		}
-		attemptedAt := time.Now().UTC()
-		messages, organizeErr := s.organizeMessages(base, snapshot.ID, record)
-		providerCalled := false
-		responseBytes := 0
-		var questions []Question
-		var suggestion *SourceMetadataSuggestion
-		if organizeErr == nil {
-			providerCalled = true
-			callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			response, callErr := provider.GenerateContent(callCtx, model, messages)
-			callCtxErr := callCtx.Err()
-			cancel()
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if callErr != nil {
-				if errors.Is(callErr, context.DeadlineExceeded) || errors.Is(callCtxErr, context.DeadlineExceeded) {
-					organizeErr = newOrganizeFailureError(organizeCodeRequestTimeout, "request", "模型整理请求超时；原稿已保留，可只重试失败记录", true)
-				} else {
-					organizeErr = newOrganizeFailureError(organizeCodeRequestFailed, "request", "模型整理请求失败；原稿已保留，可只重试失败记录", true)
+		fatalErrMu.Unlock()
+		stopFlag.Store(true)
+		cancelWork()
+	}
+
+	var wg sync.WaitGroup
+	for w := 0; w < workerCount; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for record := range jobs {
+				if stopFlag.Load() || workCtx.Err() != nil {
+					return
 				}
-			} else {
-				responseBytes = len(response.Content)
-				questions, suggestion, organizeErr = parseOrganizedResult(response.Content, record.ID, len(record.Images))
+				attemptedAt := time.Now().UTC()
+				messages, organizeErr := s.organizeMessages(base, snapshot.ID, record)
+				providerCalled := false
+				responseBytes := 0
+				var questions []Question
+				var suggestion *SourceMetadataSuggestion
+				if organizeErr == nil {
+					providerCalled = true
+					callCtx, cancel := context.WithTimeout(workCtx, 2*time.Minute)
+					response, callErr := provider.GenerateContent(callCtx, model, messages)
+					callCtxErr := callCtx.Err()
+					cancel()
+					if ctx.Err() != nil {
+						setFatalErr(ctx.Err())
+						return
+					}
+					if stopFlag.Load() {
+						return
+					}
+					if callErr != nil {
+						if errors.Is(callErr, context.DeadlineExceeded) || errors.Is(callCtxErr, context.DeadlineExceeded) {
+							organizeErr = newOrganizeFailureError(organizeCodeRequestTimeout, "request", "模型整理请求超时；原稿已保留，可只重试失败记录", true)
+						} else {
+							organizeErr = newOrganizeFailureError(organizeCodeRequestFailed, "request", "模型整理请求失败；原稿已保留，可只重试失败记录", true)
+						}
+					} else {
+						responseBytes = len(response.Content)
+						questions, suggestion, organizeErr = parseOrganizedResult(response.Content, record.ID, len(record.Images))
+					}
+				}
+				failure, safeMessage := safeOrganizeFailure(organizeErr, model, providerCalled, responseBytes, attemptedAt)
+				if storeErr := s.storeOrganizeResult(snapshot.ID, record.ID, questions, suggestion, failure, safeMessage); storeErr != nil {
+					setFatalErr(storeErr)
+					return
+				}
+				progressMu.Lock()
+				if organizeErr != nil {
+					progress.Failed++
+				}
+				progress.Done++
+				notify(progress)
+				progressMu.Unlock()
 			}
+		}()
+	}
+
+	for _, record := range targets {
+		if stopFlag.Load() || workCtx.Err() != nil {
+			break
 		}
-		failure, safeMessage := safeOrganizeFailure(organizeErr, model, providerCalled, responseBytes, attemptedAt)
-		if err = s.storeOrganizeResult(snapshot.ID, record.ID, questions, suggestion, failure, safeMessage); err != nil {
-			return err
+		select {
+		case <-workCtx.Done():
+			if ctx.Err() != nil {
+				setFatalErr(ctx.Err())
+			}
+		case jobs <- record:
 		}
-		if organizeErr != nil {
-			progress.Failed++
+		if stopFlag.Load() {
+			break
 		}
-		progress.Done++
-		notify()
+	}
+	close(jobs)
+	wg.Wait()
+
+	if fatalErr != nil {
+		return fatalErr
+	}
+	if err = ctx.Err(); err != nil {
+		return err
 	}
 	return organizeBatchError(progress.Failed)
 }

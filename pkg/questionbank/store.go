@@ -15,12 +15,42 @@ import (
 
 const currentSessionVersion = 2
 
+// NextSegmentMeta 保存“开始下一套”时预设的新分段命名与元信息，在下一题惰性建段时自动消费并写入。
+type NextSegmentMeta struct {
+	Name    string `json:"name"`
+	Company string `json:"company"`
+	Issuer  string `json:"issuer"`
+	Type    string `json:"type"`
+}
+
+func (m NextSegmentMeta) IsEmpty() bool {
+	return strings.TrimSpace(m.Name) == "" &&
+		strings.TrimSpace(m.Company) == "" &&
+		strings.TrimSpace(m.Issuer) == "" &&
+		strings.TrimSpace(m.Type) == ""
+}
+
+func normalizeNextSegmentMeta(meta NextSegmentMeta) (NextSegmentMeta, error) {
+	cleaned := NextSegmentMeta{
+		Name:    strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(meta.Name), ".md"), ".MD"),
+		Company: strings.TrimSpace(meta.Company),
+		Issuer:  strings.TrimSpace(meta.Issuer),
+		Type:    strings.TrimSpace(meta.Type),
+	}
+	if len([]rune(cleaned.Name)) > 120 || len([]rune(cleaned.Company)) > 120 ||
+		len([]rune(cleaned.Issuer)) > 120 || len([]rune(cleaned.Type)) > 120 {
+		return NextSegmentMeta{}, fmt.Errorf("分段名称、单位、出题方和题型最多 120 字")
+	}
+	return cleaned, nil
+}
+
 type Store struct {
 	mu                sync.Mutex
 	root              string
 	recordsRoot       string
 	legacyRoots       []string
 	defaultCompany    string
+	nextMeta          NextSegmentMeta
 	current           *Session
 	currentBase       string
 	pending           map[string][]byte
@@ -192,30 +222,56 @@ func (s *Store) Start(company, kind string) error {
 	return s.createCurrentLocked(company, kind)
 }
 
+func (s *Store) SetNextSegmentMeta(meta NextSegmentMeta) error {
+	cleaned, err := normalizeNextSegmentMeta(meta)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextMeta = cleaned
+	return nil
+}
+
+func (s *Store) NextSegmentMeta() NextSegmentMeta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextMeta
+}
+
 func (s *Store) createCurrentLocked(company, kind string) error {
+	return s.createCurrentWithMetaLocked(NextSegmentMeta{Company: company, Type: kind})
+}
+
+func (s *Store) createCurrentWithMetaLocked(meta NextSegmentMeta) error {
 	if err := s.ensureWriteAllowedLocked(); err != nil {
 		return err
 	}
-	company = strings.TrimSpace(company)
-	kind = strings.TrimSpace(kind)
-	if len([]rune(company)) > 120 || len([]rune(kind)) > 120 {
-		return fmt.Errorf("单位和题型最多 120 字")
+	cleaned, err := normalizeNextSegmentMeta(meta)
+	if err != nil {
+		return err
 	}
 	id, err := newID()
 	if err != nil {
 		return err
 	}
+	kind := cleaned.Type
 	if kind == "" {
 		kind = "综合"
 	}
+	name := cleaned.Name
+	nameCustomized := name != ""
 	s.current = &Session{
-		Version:   currentSessionVersion,
-		ID:        id,
-		Company:   company,
-		Type:      kind,
-		StartedAt: time.Now(),
-		State:     Active,
-		Records:   []Record{},
+		Version:        currentSessionVersion,
+		ID:             id,
+		Name:           name,
+		Company:        cleaned.Company,
+		Issuer:         cleaned.Issuer,
+		Type:           kind,
+		NameCustomized: nameCustomized,
+		StartedAt:      time.Now(),
+		State:          Active,
+		Records:        []Record{},
 	}
 	s.currentBase = s.recordsRoot
 	s.pending = make(map[string][]byte)
@@ -283,7 +339,18 @@ func (s *Store) ensureWritableLocked() error {
 			}
 		}
 	}
-	return s.createCurrentLocked(s.defaultCompany, "综合")
+	meta := s.nextMeta
+	if meta.Company == "" {
+		meta.Company = s.defaultCompany
+	}
+	if meta.Type == "" {
+		meta.Type = "综合"
+	}
+	if err := s.createCurrentWithMetaLocked(meta); err != nil {
+		return err
+	}
+	s.nextMeta = NextSegmentMeta{}
+	return nil
 }
 
 func (s *Store) Begin(images []string, model, scene string) (string, error) {
@@ -959,4 +1026,210 @@ func (s *Store) List() ([]SessionInfo, error) {
 		return left.After(right)
 	})
 	return result, nil
+}
+
+// RenameSession 更新指定分段的显示名称并立即落盘。
+func (s *Store) RenameSession(id, name string) (SessionInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return SessionInfo{}, err
+	}
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	name = strings.TrimSuffix(strings.TrimSuffix(name, ".md"), ".MD")
+	if !validID(id) {
+		return SessionInfo{}, fmt.Errorf("分段 ID 无效")
+	}
+	if name == "" {
+		return SessionInfo{}, fmt.Errorf("请填写分段名称")
+	}
+	if len([]rune(name)) > 120 {
+		return SessionInfo{}, fmt.Errorf("分段名称最多 120 字")
+	}
+
+	var target *Session
+	if s.current != nil && s.current.ID == id {
+		s.current.Name = name
+		s.current.NameCustomized = true
+		s.dirty = true
+		if err := s.saveLocked(); err != nil {
+			return SessionInfo{}, err
+		}
+		target = s.current
+	} else {
+		session, base, err := s.readSession(id)
+		if err != nil {
+			return SessionInfo{}, err
+		}
+		session.Name = name
+		session.NameCustomized = true
+		if err := s.saveSessionLocked(session, base, nil); err != nil {
+			return SessionInfo{}, err
+		}
+		target = session
+	}
+
+	return SessionInfo{
+		ID:              target.ID,
+		Name:            target.Name,
+		Company:         target.Company,
+		Issuer:          target.Issuer,
+		Type:            target.Type,
+		NameCustomized:  target.NameCustomized,
+		State:           target.State,
+		Count:           len(target.Records),
+		StartedAt:       target.StartedAt.Format(time.RFC3339Nano),
+		ExportDirectory: target.ExportDirectory,
+	}, nil
+}
+
+// DeleteArchivedSession 永久删除已封存/已导出/已清空的历史分段目录（严禁删除活动或待恢复的当前分段；不影响外部已导出目录）。
+func (s *Store) DeleteArchivedSession(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return err
+	}
+	id = strings.TrimSpace(id)
+	if !validID(id) {
+		return fmt.Errorf("分段 ID 无效")
+	}
+	if s.current != nil && s.current.ID == id && (s.current.State == Active || s.current.State == Paused) {
+		return fmt.Errorf("当前活动分段请使用“清空本段”操作")
+	}
+	session, base, err := s.readSession(id)
+	if err != nil {
+		return err
+	}
+	if session.State == Active || session.State == Paused {
+		return fmt.Errorf("不能删除仍处于活动或待恢复状态的分段")
+	}
+	dir, err := safeChild(base, id)
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("删除历史分段失败: %w", err)
+	}
+	if s.current != nil && s.current.ID == id {
+		s.current = nil
+		s.currentBase = ""
+		clear(s.pending)
+		s.dirty = false
+	}
+	return nil
+}
+
+// DeleteRecord 从指定分段（当前或历史分段）永久删除单条轮次记录及无引用的截图文件，
+// 同时裁剪该轮在 Conversation 快照中的引用，不影响同分段的其他轮次与已导出的外部目录。
+func (s *Store) DeleteRecord(sessionID, recordID string) (SessionInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return SessionInfo{}, err
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	recordID = strings.TrimSpace(recordID)
+	if !validID(sessionID) || !validID(recordID) {
+		return SessionInfo{}, fmt.Errorf("分段或记录 ID 无效")
+	}
+
+	var (
+		source    *Session
+		base      string
+		isCurrent bool
+	)
+	if s.current != nil && s.current.ID == sessionID {
+		if s.dirty || len(s.pending) > 0 {
+			return SessionInfo{}, fmt.Errorf("当前分段存在未落盘内容，请先重试保存")
+		}
+		source = s.current
+		base = s.currentBase
+		if base == "" {
+			base = s.recordsRoot
+		}
+		isCurrent = true
+	} else {
+		var err error
+		source, base, err = s.readSession(sessionID)
+		if err != nil {
+			return SessionInfo{}, err
+		}
+	}
+
+	if source.State == Discarded {
+		return SessionInfo{}, fmt.Errorf("已清空的分段不支持编辑轮次")
+	}
+
+	targetIdx := -1
+	for i, rec := range source.Records {
+		if rec.ID == recordID {
+			if rec.Status == Running {
+				return SessionInfo{}, fmt.Errorf("正在处理中的轮次不能删除")
+			}
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		return SessionInfo{}, fmt.Errorf("找不到要删除的轮次记录")
+	}
+
+	candidate := cloneSession(source)
+	removed := candidate.Records[targetIdx]
+	candidate.Records = append(candidate.Records[:targetIdx], candidate.Records[targetIdx+1:]...)
+
+	if candidate.Conversation != nil {
+		filtered := make([]ConversationTurnRef, 0, len(candidate.Conversation.Turns))
+		for _, ref := range candidate.Conversation.Turns {
+			if ref.SessionID == sessionID && ref.RecordID == recordID {
+				continue
+			}
+			filtered = append(filtered, ref)
+		}
+		candidate.Conversation.Turns = filtered
+		candidate.Conversation.UpdatedAt = time.Now()
+	}
+
+	if err := s.saveSessionLocked(candidate, base, nil); err != nil {
+		return SessionInfo{}, fmt.Errorf("删除轮次后保存分段失败: %w", err)
+	}
+
+	if isCurrent {
+		s.current = candidate
+		s.currentBase = base
+		s.dirty = false
+		s.lastSave = time.Now()
+	}
+
+	// 仅在 session.json 原子落盘成功后清理不再被引用的截图文件。
+	stillReferenced := make(map[string]bool)
+	for _, rec := range candidate.Records {
+		for _, img := range rec.Images {
+			stillReferenced[img] = true
+		}
+	}
+	sessionDir := filepath.Join(base, sessionID)
+	for _, img := range removed.Images {
+		if stillReferenced[img] {
+			continue
+		}
+		if imgPath, pathErr := safeChild(sessionDir, img); pathErr == nil {
+			_ = os.Remove(imgPath)
+		}
+	}
+
+	return SessionInfo{
+		ID:              candidate.ID,
+		Name:            candidate.Name,
+		Company:         candidate.Company,
+		Issuer:          candidate.Issuer,
+		Type:            candidate.Type,
+		NameCustomized:  candidate.NameCustomized,
+		State:           candidate.State,
+		Count:           len(candidate.Records),
+		StartedAt:       candidate.StartedAt.Format(time.RFC3339Nano),
+		ExportDirectory: candidate.ExportDirectory,
+	}, nil
 }

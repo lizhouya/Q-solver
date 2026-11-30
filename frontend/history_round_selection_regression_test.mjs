@@ -194,10 +194,42 @@ assert.equal(solveView.includes(':roundsCount='), false)
 const historyItem = fs.readFileSync(new URL('./src/components/HistoryItem.vue', import.meta.url), 'utf8')
 assert.ok(historyItem.includes('roundLabel'))
 assert.ok(historyItem.includes('第 N 轮') || historyItem.includes('{{ roundLabel }}'))
-assert.ok(historyItem.includes('导出此会话为图片'))
-assert.ok(historyItem.includes('删除此会话'))
+assert.equal(historyItem.includes('导出此会话为图片'), false)
+assert.equal(historyItem.includes('删除此会话'), false)
+assert.equal(historyItem.includes('more-vertical'), false)
+assert.equal((historyItem.match(/name="trash"/g) || []).length, 1)
 assert.equal(historyItem.includes('roundsCount'), false)
 assert.equal(historyItem.includes('rounds-badge'), false)
+assert.equal(historyItem.includes('v-html'), false)
+assert.ok(historyItem.includes('{{ previewText }}'))
+assert.equal(solveView.includes(':previewHtml='), false)
+
+// Change 051：不同 Markdown 结构的回答都必须归一为干净纯文本摘要，不残留 #、>、** 或表格分隔符。
+solution = makeStore()
+solution.activateQuestionBankSession(continuation('preview-session', 31, [
+  record('r1', '# 逐题解析\n1. **选项 B**：记录并评估系统性能', '2026-10-23T08:01:00Z'),
+  record('r2', '### 6. Would you prefer to work remotely?\n| 题号 | 答案 |\n| --- | --- |\n| 6 | Yes |', '2026-10-23T08:02:00Z'),
+  record('r3', '> **当前分段题型**：英语口语问答\n> **作答要求**：控制在 1 分钟内\n### 第 1 题参考回答\nIn recent years', '2026-10-23T08:03:00Z'),
+]))
+const byRecord = Object.fromEntries(solution.historyEntries.map(e => [e.recordId, e.summary]))
+assert.equal(/[#>*`|]/.test(byRecord.r1), false, `r1 still contains raw markdown: ${byRecord.r1}`)
+assert.equal(/[#>*`|]/.test(byRecord.r2), false, `r2 still contains raw markdown: ${byRecord.r2}`)
+assert.equal(/[#>*`|]/.test(byRecord.r3), false, `r3 still contains raw markdown: ${byRecord.r3}`)
+assert.ok(byRecord.r1.startsWith('逐题解析 1. 选项 B：记录并评估'))
+assert.ok(byRecord.r2.startsWith('6. Would you prefer to work remotely?'))
+assert.equal(byRecord.r3.includes('作答要求'), false)
+assert.ok(byRecord.r3.includes('当前分段题型：英语口语问答'))
+assert.equal(solution.updateSessionName('preview-session', '腾讯_口语与笔试'), true)
+assert.equal(solution.currentHistoryItem.name, '腾讯_口语与笔试')
+
+// Change 053 & 054：单轮删减只移除目标轮次，卡片右上角仅保留单个垃圾桶按钮触发行内确认。
+assert.equal(solution.removeRoundById('preview-session', 'r1'), true)
+assert.deepEqual(Array.from(solution.historyEntries, entry => entry.recordId), ['r3', 'r2'])
+assert.ok(historyItem.includes('删除此轮记录'))
+assert.ok(historyItem.includes('confirmDeleteRound'))
+assert.ok(historyItem.includes('@contextmenu.prevent.stop="requestDeleteRound"'))
+assert.ok(historyItem.includes('card-delete-btn'))
+assert.ok(solveView.includes('@delete-round="handleDeleteRound(entry)"'))
 
 const app = fs.readFileSync(new URL('./src/App.vue', import.meta.url), 'utf8')
 assert.equal(app.includes('current.rounds.pop()'), false)

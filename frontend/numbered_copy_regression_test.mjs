@@ -27,7 +27,6 @@ const props = {content:'完整答案与解析', answerItems:items, answerCopyTex
 const ctx = vm.createContext({
   computed, ref, watch() {}, onBeforeUnmount() {},
   defineProps: () => props,
-  useQuestionBankStore: () => ({status:{}, busy:false}),
   formatNumberedAnswers: format,
   copyText: async text => { writes.push(text); return true },
   setTimeout: () => 1, clearTimeout() {},

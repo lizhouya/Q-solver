@@ -89,7 +89,10 @@ func writeMarkdownList(builder *strings.Builder, title string, values []string) 
 func normalizedExportName(value string, session *Session) string {
 	name := strings.TrimSpace(value)
 	name = strings.TrimSuffix(strings.TrimSuffix(name, ".md"), ".MD")
-	if name == "" {
+	if name == "" && session != nil {
+		name = strings.TrimSpace(session.Name)
+	}
+	if name == "" && session != nil {
 		name = strings.TrimSpace(session.Company)
 	}
 	if name == "" {

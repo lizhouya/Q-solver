@@ -19,9 +19,15 @@
             <div class="qb-section-heading">
               <div>
                 <h3 id="qb-current-title">当前 / 上一分段</h3>
-                <p v-if="bank.status.session" class="qb-hint">
-                  {{ bank.status.session.company || bank.status.session.type || '未指定单位' }}
-                  <template v-if="bank.status.session.startedAt"> · {{ formatTime(bank.status.session.startedAt) }}</template>
+                <p v-if="bank.status.session" class="qb-current-name-row">
+                  <strong>{{ sessionTitle(bank.status.session) }}</strong>
+                  <span v-if="bank.status.session.startedAt" class="qb-hint">· {{ formatTime(bank.status.session.startedAt) }}</span>
+                  <button
+                    type="button"
+                    class="qb-mini-btn"
+                    :disabled="bank.busy"
+                    @click="startRename(bank.status.session)"
+                  >重命名</button>
                 </p>
                 <p v-else class="qb-hint">下一次解题时自动建立，无需手动开始。</p>
               </div>
@@ -29,6 +35,26 @@
                 <strong>{{ bank.status.session?.count || 0 }}</strong>
                 <span>次提交 · {{ stateLabel }}</span>
               </div>
+            </div>
+
+            <div v-if="bank.status.session && editingSessionId === bank.status.session.id" class="qb-inline-bar qb-current-rename">
+              <input
+                v-model="editingSessionName"
+                type="text"
+                class="qb-inline-input"
+                maxlength="80"
+                placeholder="例如：某单位_岗位笔试"
+                :disabled="bank.busy"
+                @keydown.enter.prevent="submitRename(bank.status.session.id)"
+                @keydown.esc.stop.prevent="cancelRename"
+              />
+              <button type="button" class="qb-mini-btn qb-primary" :disabled="bank.busy || !editingSessionName.trim()" @click="submitRename(bank.status.session.id)">保存</button>
+              <button type="button" class="qb-mini-btn" :disabled="bank.busy" @click="cancelRename">取消</button>
+            </div>
+
+            <div v-if="nextSegmentLabel" class="qb-next-preset" role="status">
+              <strong>下一套已预设：{{ nextSegmentLabel }}</strong>
+              <span>下一次截图解题将自动以此命名建段，并在导出时复用。</span>
             </div>
 
             <div v-if="bank.status.unsaved" class="qb-inline-error">
@@ -47,8 +73,20 @@
 
             <div class="qb-actions">
               <button
-                v-if="bank.canEndCurrent"
+                v-if="bank.canExportCurrent"
                 class="qb-primary"
+                :disabled="bank.busy"
+                title="整理提取题目与答案，生成完整 Markdown 题库文件"
+                @click="bank.exportCurrent"
+              >导出本段…</button>
+              <button
+                class="qb-next-exam"
+                :disabled="bank.busy || bank.nextExamPending"
+                title="封存当前分段并清空桌面历史、未发送截图和模型上下文，切换到下一套笔试"
+                @click="bank.requestStartNextExam"
+              >开始下一套</button>
+              <button
+                v-if="bank.canEndCurrent"
                 :disabled="bank.busy"
                 title="只封存当前段；下一次解题会自动建立新段"
                 @click="bank.splitCurrent"
@@ -61,11 +99,17 @@
               </template>
               <button v-if="bank.status.organizing && bank.status.operation === 'organizing'" :disabled="bank.working" @click="bank.cancelOrganizing">取消整理</button>
             </div>
-            <p class="qb-hint">“结束本段”会保留本地记录并清理解题界面，不导出；答案旁的“导出题库”会先打开确认窗口，导出成功后也会自动封段。</p>
+            <p class="qb-hint">“导出本段…”可调用模型提取题目与答案并生成完整 Markdown 题库文件；“开始下一套”会封存当前段并清空解题界面与上下文以切换下一分段；“结束本段”只封存并清理界面。</p>
           </section>
 
           <section v-if="bank.status.lastExport?.directory" class="qb-result" aria-labelledby="qb-result-title">
-            <strong id="qb-result-title">最近导出结果</strong>
+            <div class="qb-result-head">
+              <strong id="qb-result-title">最近导出结果</strong>
+              <div class="qb-result-actions">
+                <button type="button" class="qb-mini-btn" @click="bank.openExportDirectory(bank.status.lastExport.directory)">打开文件夹</button>
+                <button type="button" class="qb-mini-btn" @click="bank.copyExportDirectory(bank.status.lastExport.directory)">复制路径</button>
+              </div>
+            </div>
             <code class="qb-path">{{ bank.status.lastExport.directory }}</code>
             <p>
               <template v-if="bank.status.lastExport.records !== undefined">{{ bank.status.lastExport.records }} 次原始提交</template>
@@ -88,41 +132,81 @@
               另有 {{ bank.sessionHidden }} 个更早分段仅保留在题库文件夹中；不会自动导出、整理或删除。
             </p>
             <div v-if="bank.sessions.length" class="qb-session-list">
-              <div v-for="session in bank.sessions" :key="session.id" class="qb-session-row">
-                <button
-                  type="button"
-                  class="qb-session"
-                  :class="{ active: session.id === bank.status.session?.id, selected: session.id === bank.selectedSessionId }"
-                  :aria-pressed="session.id === bank.selectedSessionId"
-                  @click="browseSession(session.id)"
-                >
-                  <span>
-                    <strong>{{ sessionTitle(session) }}</strong>
-                    <small>{{ formatTime(session.startedAt) }}</small>
-                  </span>
-                  <span class="qb-session-meta">
-                    <em v-if="session.id === bank.status.session?.id">后台当前段</em>
-                    <em v-if="session.id === bank.selectedSessionId && bank.detailLoading">正在读取</em>
-                    <em v-else-if="session.id === bank.sessionDetail?.id">正在浏览</em>
-                    <em v-else-if="session.id === bank.selectedSessionId && bank.detailError">读取失败</em>
-                    {{ session.count || 0 }} 次提交 · {{ stateName(session.state) }}
-                  </span>
-                </button>
-                <div class="qb-session-actions">
+              <div v-for="session in bank.sessions" :key="session.id" class="qb-session-item">
+                <div class="qb-session-row">
                   <button
-                    v-if="['ended', 'exported', 'paused'].includes(session.state)"
-                    class="qb-history-continue"
-                    :disabled="bank.busy || Boolean(bank.continueSessionWorking)"
-                    :aria-label="`继续 ${sessionTitle(session)}`"
-                    @click.stop="bank.continueSession(session.id)"
-                  >{{ bank.continueSessionWorking === session.id ? '切换中…' : '继续此分段' }}</button>
-                  <button
-                    v-if="Number(session.count || 0) > 0 && ['ended', 'exported'].includes(session.state)"
-                    class="qb-history-export"
-                    :disabled="bank.busy || Boolean(bank.continueSessionWorking)"
-                    :aria-label="`重新导出 ${sessionTitle(session)}`"
-                    @click.stop="bank.exportSession(session.id)"
-                  >重新导出…</button>
+                    type="button"
+                    class="qb-session"
+                    :class="{ active: session.id === bank.status.session?.id, selected: session.id === bank.selectedSessionId }"
+                    :aria-pressed="session.id === bank.selectedSessionId"
+                    @click="browseSession(session.id)"
+                  >
+                    <span>
+                      <strong>{{ sessionTitle(session) }}</strong>
+                      <small>{{ formatTime(session.startedAt) }}</small>
+                    </span>
+                    <span class="qb-session-meta">
+                      <em v-if="session.id === bank.status.session?.id">后台当前段</em>
+                      <em v-if="session.id === bank.selectedSessionId && bank.detailLoading">正在读取</em>
+                      <em v-else-if="session.id === bank.sessionDetail?.id">正在浏览</em>
+                      <em v-else-if="session.id === bank.selectedSessionId && bank.detailError">读取失败</em>
+                      {{ session.count || 0 }} 次提交 · {{ stateName(session.state) }}
+                    </span>
+                  </button>
+                  <div class="qb-session-actions">
+                    <button
+                      v-if="['ended', 'exported', 'paused'].includes(session.state)"
+                      class="qb-history-continue"
+                      :disabled="bank.busy || Boolean(bank.continueSessionWorking)"
+                      :aria-label="`继续 ${sessionTitle(session)}`"
+                      @click.stop="bank.continueSession(session.id)"
+                    >{{ bank.continueSessionWorking === session.id ? '切换中…' : '继续此分段' }}</button>
+                    <button
+                      v-if="Number(session.count || 0) > 0 && ['ended', 'exported', 'paused'].includes(session.state)"
+                      class="qb-history-export"
+                      :disabled="bank.busy || Boolean(bank.continueSessionWorking)"
+                      :aria-label="`${session.state === 'paused' ? '导出' : '重新导出'} ${sessionTitle(session)}`"
+                      @click.stop="bank.exportSession(session.id)"
+                    >{{ session.state === 'paused' ? '导出…' : '重新导出…' }}</button>
+                    <div class="qb-session-subactions">
+                      <button
+                        type="button"
+                        class="qb-mini-btn"
+                        :disabled="bank.busy || Boolean(bank.continueSessionWorking)"
+                        :aria-label="`重命名 ${sessionTitle(session)}`"
+                        @click.stop="startRename(session)"
+                      >重命名</button>
+                      <button
+                        v-if="isArchivedDeletable(session)"
+                        type="button"
+                        class="qb-mini-btn qb-danger"
+                        :disabled="bank.busy || Boolean(bank.continueSessionWorking)"
+                        :aria-label="`删除 ${sessionTitle(session)}`"
+                        @click.stop="requestDelete(session)"
+                      >删除</button>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="editingSessionId === session.id" class="qb-inline-bar">
+                  <input
+                    v-model="editingSessionName"
+                    type="text"
+                    class="qb-inline-input"
+                    maxlength="80"
+                    placeholder="输入分段名称"
+                    :disabled="bank.busy"
+                    @keydown.enter.prevent="submitRename(session.id)"
+                    @keydown.esc.stop.prevent="cancelRename"
+                  />
+                  <button type="button" class="qb-mini-btn qb-primary" :disabled="bank.busy || !editingSessionName.trim()" @click="submitRename(session.id)">保存</button>
+                  <button type="button" class="qb-mini-btn" :disabled="bank.busy" @click="cancelRename">取消</button>
+                </div>
+                <div v-if="pendingDeleteSessionId === session.id" class="qb-inline-bar qb-inline-bar-danger">
+                  <span class="qb-confirm-text">将永久删除历史分段“{{ sessionTitle(session) }}”的本地记录和截图，无法恢复；已导出的外部文件不受影响。</span>
+                  <div class="qb-inline-bar-actions">
+                    <button type="button" class="qb-mini-btn qb-danger qb-danger-solid" :disabled="bank.busy" @click="confirmDelete(session.id)">确认删除</button>
+                    <button type="button" class="qb-mini-btn" :disabled="bank.busy" @click="cancelDelete">取消</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -147,6 +231,12 @@
                 <span v-if="bank.sessionDetail.issuer">出题方：{{ bank.sessionDetail.issuer }}</span>
                 <span v-if="bank.sessionDetail.type">题型：{{ bank.sessionDetail.type }}</span>
                 <span v-if="bank.sessionDetail.state === 'discarded'">已清空，仅保留本地历史；不可恢复、整理或导出。</span>
+                <button
+                  v-if="bank.sessionDetail.exportDirectory"
+                  type="button"
+                  class="qb-mini-btn"
+                  @click="bank.openExportDirectory(bank.sessionDetail.exportDirectory)"
+                >打开导出文件夹</button>
               </div>
               <p v-if="!bank.sessionDetail.records?.length" class="qb-empty qb-archive-empty">
                 该分段没有提交记录，因此没有可显示的题目或答案。分段文件仍保留在题库目录中。
@@ -154,8 +244,24 @@
               <article v-for="(record, recordIndex) in bank.sessionDetail.records" :key="record.id" class="qb-record">
                 <header class="qb-record-header">
                   <strong>提交 {{ recordIndex + 1 }}</strong>
-                  <span>{{ stateName(record.status) }} · {{ formatTime(record.createdAt) }}</span>
+                  <div class="qb-record-header-right">
+                    <span>{{ stateName(record.status) }} · {{ formatTime(record.createdAt) }}</span>
+                    <button
+                      v-if="bank.sessionDetail.state !== 'discarded' && record.status !== 'running' && pendingDeleteRecordId !== record.id"
+                      type="button"
+                      class="qb-mini-btn qb-danger"
+                      :disabled="bank.busy"
+                      @click="pendingDeleteRecordId = record.id"
+                    >删除此提交</button>
+                  </div>
                 </header>
+                <div v-if="pendingDeleteRecordId === record.id" class="qb-inline-bar qb-inline-bar-danger qb-record-confirm">
+                  <span class="qb-confirm-text">将永久删除“提交 {{ recordIndex + 1 }}”的记录与截图，不影响本分段其余题目。</span>
+                  <div class="qb-inline-bar-actions">
+                    <button type="button" class="qb-mini-btn qb-danger qb-danger-solid" :disabled="bank.busy" @click="confirmDeleteRecord(bank.sessionDetail.id, record.id)">确认删除</button>
+                    <button type="button" class="qb-mini-btn" :disabled="bank.busy" @click="pendingDeleteRecordId = ''">取消</button>
+                  </div>
+                </div>
                 <p class="qb-record-context">模型：{{ record.model || '未知' }} · 场景：{{ record.scene || '未知' }}</p>
                 <div v-if="record.images?.length" class="qb-record-images">
                   <div v-for="image in record.images" :key="image.index" class="qb-record-image">
@@ -213,6 +319,10 @@ const bank = useQuestionBankStore()
 const panel = ref(null)
 const detailPanel = ref(null)
 const confirmDiscard = ref(false)
+const editingSessionId = ref('')
+const editingSessionName = ref('')
+const pendingDeleteSessionId = ref('')
+const pendingDeleteRecordId = ref('')
 
 const stateNames = {
   active: '记录中',
@@ -233,7 +343,54 @@ const progressWidth = computed(() => {
 })
 const formatTime = (value) => value ? new Date(value).toLocaleString() : '时间未知'
 const sessionTitle = (session) => session?.name || [session?.company, session?.issuer, session?.type].filter(Boolean).join('_') || '笔试题库'
+const nextSegmentLabel = computed(() => {
+  const next = bank.status.nextSegment
+  if (!next) return ''
+  return next.name || [next.company, next.issuer, next.type].filter(Boolean).join('_') || ''
+})
 const imageState = (recordId, index) => bank.imageCache[`${recordId}:${index}`] || { loading: false, data: '', error: '' }
+const isArchivedDeletable = (session) => Boolean(
+  session?.id &&
+  session.id !== bank.status.session?.id &&
+  ['ended', 'exported', 'discarded'].includes(session.state)
+)
+
+function startRename(session) {
+  pendingDeleteSessionId.value = ''
+  editingSessionId.value = session.id
+  editingSessionName.value = sessionTitle(session)
+}
+
+function cancelRename() {
+  editingSessionId.value = ''
+  editingSessionName.value = ''
+}
+
+async function submitRename(id) {
+  const nextName = editingSessionName.value.trim()
+  if (!nextName) return
+  const ok = await bank.renameSession(id, nextName)
+  if (ok) cancelRename()
+}
+
+function requestDelete(session) {
+  cancelRename()
+  pendingDeleteSessionId.value = session.id
+}
+
+function cancelDelete() {
+  pendingDeleteSessionId.value = ''
+}
+
+async function confirmDelete(id) {
+  const ok = await bank.deleteArchivedSession(id, true)
+  if (ok) pendingDeleteSessionId.value = ''
+}
+
+async function confirmDeleteRecord(sessionId, recordId) {
+  const ok = await bank.deleteRecord(sessionId, recordId, true)
+  if (ok) pendingDeleteRecordId.value = ''
+}
 
 async function browseSession(id) {
   const selection = bank.selectSession(id)
@@ -250,10 +407,16 @@ async function discardCurrent() {
   if (success) confirmDiscard.value = false
 }
 
-watch(() => bank.status.session?.id, () => { confirmDiscard.value = false })
+watch(() => bank.status.session?.id, () => {
+  confirmDiscard.value = false
+  pendingDeleteSessionId.value = ''
+})
 watch(() => bank.visible, async (visible) => {
+  confirmDiscard.value = false
+  cancelRename()
+  cancelDelete()
+  pendingDeleteRecordId.value = ''
   if (visible) {
-    confirmDiscard.value = false
     await nextTick()
     panel.value?.focus()
   }
@@ -261,8 +424,8 @@ watch(() => bank.visible, async (visible) => {
 </script>
 
 <style scoped>
-.qb-overlay { position: fixed; inset: 0; z-index: 1100; background: var(--surface-overlay, rgba(0,0,0,.5)); display: flex; align-items: center; justify-content: center; padding: 1rem; pointer-events: auto; }
-.qb-panel { width: min(700px, 100%); max-height: 88vh; display: flex; flex-direction: column; background: var(--surface-elevated); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); overflow: hidden; outline: none; }
+.qb-overlay { position: fixed; inset: 0; z-index: 1100; background: var(--surface-overlay, rgba(0,0,0,.5)); backdrop-filter: blur(7px); display: flex; align-items: center; justify-content: center; padding: 1rem; pointer-events: auto; }
+.qb-panel { width: min(700px, 100%); max-height: 88vh; display: flex; flex-direction: column; background: var(--surface-popover); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); overflow: hidden; outline: none; }
 header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.2rem; border-bottom: 1px solid var(--border-default); }
 h2, h3 { margin: 0; }
 h2 { font-size: 1.15rem; margin-bottom: .35rem; }
@@ -272,8 +435,17 @@ header p, .qb-hint { font-size: .8rem; color: var(--text-secondary); }
 .qb-body { padding: 0 1.2rem 1rem; overflow-y: auto; min-height: 0; }
 .qb-notice, .qb-result { padding: .75rem; background: var(--surface-card); border: 1px solid var(--border-default); border-radius: var(--radius-md); font-size: .8rem; margin: 1rem 0; }
 .qb-result strong { display: block; }
+.qb-result-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.qb-result-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.qb-mini-btn { padding: .3rem .55rem; font-size: .72rem; line-height: 1.25; white-space: nowrap; }
 .qb-section { padding: 1rem 0; border-bottom: 1px solid var(--border-default); }
 .qb-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.qb-current-name-row { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin: .35rem 0 0; font-size: .84rem; color: var(--text-primary); }
+.qb-current-rename { margin-top: .65rem; }
+.qb-next-preset { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-top: .65rem; padding: .5rem .7rem; border: 1px solid var(--accent-border); border-radius: var(--radius-md); background: var(--accent-muted); font-size: .76rem; color: var(--text-secondary); }
+.qb-next-preset strong { color: var(--accent); }
+.qb-next-exam { border-color: var(--accent-border); color: var(--accent); background: var(--accent-muted); font-weight: 500; }
+.qb-next-exam:hover:not(:disabled) { background: var(--accent); color: white; border-color: var(--accent); }
 .qb-state { flex-shrink: 0; display: flex; align-items: baseline; gap: .35rem; padding: .45rem .65rem; border-radius: var(--radius-md); background: var(--surface-card); color: var(--text-secondary); font-size: .75rem; }
 .qb-state strong { color: var(--accent); font-size: 1.05rem; }
 .qb-actions { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; margin-top: .85rem; }
@@ -297,10 +469,18 @@ button.qb-danger-solid { background: var(--error-bg); border-color: var(--error-
 .qb-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s ease; }
 .qb-confirm-text { font-size: .78rem; color: var(--color-warning); }
 .qb-history { border-bottom: 0; }
-.qb-session-list { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
+.qb-session-list { display: flex; flex-direction: column; gap: .55rem; margin-top: .75rem; }
+.qb-session-item { display: flex; flex-direction: column; gap: .4rem; }
 .qb-session-row { display: grid; grid-template-columns: minmax(0, 1fr) 7.5rem; align-items: stretch; gap: .5rem; }
 .qb-session-actions { min-width: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: .4rem; }
 .qb-session-actions button { width: 100%; }
+.qb-session-subactions { display: flex; gap: .35rem; min-width: 0; }
+.qb-session-subactions button { flex: 1; min-width: 0; padding: .3rem .35rem; font-size: .72rem; }
+.qb-inline-bar { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .5rem .65rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-card); }
+.qb-inline-bar-danger { border-color: var(--error-border); background: var(--error-bg); justify-content: space-between; }
+.qb-inline-bar-actions { display: flex; align-items: center; gap: .4rem; flex-shrink: 0; }
+.qb-inline-input { flex: 1; min-width: 160px; padding: .35rem .55rem; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text-primary); font-size: .78rem; }
+.qb-inline-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .qb-session { min-width: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: .35rem; padding: .55rem .8rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-card); }
 .qb-history-export, .qb-history-continue { white-space: nowrap; }
 .qb-history-continue { color: white; background: var(--accent); border-color: var(--accent); }
@@ -319,7 +499,9 @@ button.qb-danger-solid { background: var(--error-bg); border-color: var(--error-
 .qb-detail-meta { display: flex; flex-wrap: wrap; gap: .4rem .8rem; margin-top: .75rem; padding: .75rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-card); font-size: .76rem; }
 .qb-detail-meta strong { width: 100%; font-size: .9rem; }
 .qb-record { margin-top: .75rem; padding: .8rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-card); }
-.qb-record-header { padding: 0 0 .55rem; border: 0; border-bottom: 1px solid var(--border-subtle); font-size: .77rem; }
+.qb-record-header { padding: 0 0 .55rem; border: 0; border-bottom: 1px solid var(--border-subtle); font-size: .77rem; align-items: center; }
+.qb-record-header-right { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.qb-record-confirm { margin-top: .55rem; }
 .qb-record-header span, .qb-record-context { color: var(--text-muted); font-size: .72rem; }
 .qb-record h4 { margin: .8rem 0 .4rem; font-size: .78rem; }
 .qb-record pre { max-width: 100%; max-height: 22rem; margin: 0; padding: .7rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text-primary); font: .75rem/1.6 ui-monospace, monospace; }

@@ -8,6 +8,7 @@ const emptyStatus = () => ({
   archiveDir: '',
   root: '',
   session: null,
+  nextSegment: null,
   unsaved: false,
   busy: false,
   organizing: false,
@@ -117,6 +118,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
   const nextExamPending = ref(false)
   const nextExamSubmitting = ref(false)
   const nextExamError = ref('')
+  const nextExamMeta = reactive({ name: '', company: '', issuer: '', type: '' })
 
   let refreshVersion = 0
   let sessionsRequestVersion = 0
@@ -204,6 +206,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
       ...emptyStatus(),
       ...(next || {}),
       session: next?.session || null,
+      nextSegment: next?.nextSegment || null,
       progress: next?.progress || {},
       lastExport: next?.lastExport || {},
     }
@@ -702,9 +705,14 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     return true
   }
 
+  function resetNextExamMeta() {
+    Object.assign(nextExamMeta, { name: '', company: '', issuer: '', type: '' })
+  }
+
   function requestStartNextExam() {
     if (nextExamPending.value || nextExamSubmitting.value) return false
     nextExamError.value = ''
+    resetNextExamMeta()
     nextExamPending.value = true
     return true
   }
@@ -713,6 +721,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     if (nextExamSubmitting.value || !nextExamPending.value) return false
     nextExamPending.value = false
     nextExamError.value = ''
+    resetNextExamMeta()
     return true
   }
 
@@ -721,12 +730,26 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     nextExamSubmitting.value = true
     nextExamError.value = ''
     try {
-      await api.startNextExam(true)
+      const meta = {
+        name: String(nextExamMeta.name || '').trim(),
+        company: String(nextExamMeta.company || '').trim(),
+        issuer: String(nextExamMeta.issuer || '').trim(),
+        type: String(nextExamMeta.type || '').trim(),
+      }
+      const hasMeta = Boolean(meta.name || meta.company || meta.issuer || meta.type)
+      if (hasMeta && typeof api.startNextExamWithMeta === 'function') {
+        await api.startNextExamWithMeta(true, meta)
+      } else {
+        await api.startNextExam(true)
+      }
       solution.resetLiveHistory()
       ui.hasStarted = false
       await refresh()
+      if (visible.value) await loadSessions()
       nextExamPending.value = false
-      ui.showToast('当前段已封存，可以开始下一套笔试。', 'success', 3500)
+      resetNextExamMeta()
+      const label = meta.name || [meta.company, meta.type].filter(Boolean).join('_')
+      ui.showToast(label ? `当前段已封存，下一套“${label}”已就绪。` : '当前段已封存，可以开始下一套笔试。', 'success', 3500)
       return true
     } catch (cause) {
       nextExamError.value = `开始下一套失败：${errorMessage(cause)}`
@@ -767,6 +790,72 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     )
   }
 
+  async function renameSession(id, name) {
+    const trimmed = String(name || '').trim()
+    if (!id || !trimmed) {
+      ui.showToast('请填写分段名称', 'warning')
+      return false
+    }
+    const updated = await run(
+      () => api.renameQuestionBankSession(id, trimmed),
+      { successMessage: '分段名称已更新' },
+    )
+    if (updated) solution.updateSessionName?.(id, trimmed)
+    return Boolean(updated)
+  }
+
+  async function deleteArchivedSession(id, confirmed) {
+    if (!id || !confirmed) return false
+    const deleted = await run(
+      () => api.deleteQuestionBankSession(id, true),
+      { successMessage: '历史分段已从本地永久删除' },
+    )
+    if (deleted && selectedSessionId.value === id) {
+      clearSessionDetail()
+    }
+    return Boolean(deleted)
+  }
+
+  async function deleteRecord(sessionId, recordId, confirmed) {
+    if (!sessionId || !recordId || !confirmed) return false
+    const updated = await run(
+      () => api.deleteQuestionBankRecord(sessionId, recordId, true),
+      { successMessage: '已删除该轮记录' },
+    )
+    if (!updated) return false
+    solution.removeRoundById?.(sessionId, recordId)
+    if (selectedSessionId.value === sessionId && visible.value) {
+      await selectSession(sessionId)
+    }
+    return true
+  }
+
+  async function openExportDirectory(dir) {
+    const target = String(dir || status.value.lastExport?.directory || '').trim()
+    if (!target) return false
+    try {
+      await api.openQuestionBankExportDirectory(target)
+      return true
+    } catch (cause) {
+      reportError('打开导出文件夹失败', cause)
+      return false
+    }
+  }
+
+  async function copyExportDirectory(dir) {
+    const target = String(dir || status.value.lastExport?.directory || '').trim()
+    if (!target) return false
+    try {
+      if (!navigator?.clipboard?.writeText) throw new Error('剪贴板不可用')
+      await navigator.clipboard.writeText(target)
+      ui.showToast('导出路径已复制', 'success')
+      return true
+    } catch (_) {
+      ui.showToast('复制失败，请手动复制上方路径', 'warning')
+      return false
+    }
+  }
+
   return {
     visible,
     status,
@@ -796,6 +885,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     nextExamPending,
     nextExamSubmitting,
     nextExamError,
+    nextExamMeta,
     archiveDir,
     configured,
     sessionState,
@@ -843,5 +933,10 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     openSession,
     retrySave,
     cancelOrganizing,
+    renameSession,
+    deleteArchivedSession,
+    deleteRecord,
+    openExportDirectory,
+    copyExportDirectory,
   }
 })

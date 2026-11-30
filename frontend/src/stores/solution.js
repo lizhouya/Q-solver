@@ -95,9 +95,67 @@ export const useSolutionStore = defineStore('solution', () => {
     return Number.isNaN(parsed.getTime()) ? fallback : parsed.toLocaleTimeString()
   }
 
+  function cleanPreviewLine(line) {
+    let text = String(line || '').trim()
+    if (!text) return ''
+    // Skip fenced code delimiters, horizontal rules, and Markdown table divider rows.
+    if (/^```/.test(text) || /^[-*_]{3,}$/.test(text) || /^\|?[\s:-]+\|[\s|:-]*$/.test(text)) {
+      return ''
+    }
+    text = text
+      .replace(/^(?:>\s*)+/, '')
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^[-*+]\s+/, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/(\*\*|__|~~)/g, '')
+      .replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|$)/g, '$1')
+      .replace(/^\||\|$/g, '')
+      .replace(/\s*\|\s*/g, ' · ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return text
+  }
+
+  function extractRoundPreviewText(round) {
+    const raw = String(round?.aiResponse || '')
+    if (!raw.trim()) {
+      if (round?.status === 'running') return '正在解题…'
+      if (round?.error) return '本轮解题失败'
+      return ''
+    }
+    const cleanedLines = raw
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map(cleanPreviewLine)
+      .filter(Boolean)
+    if (!cleanedLines.length) return ''
+    // Drop secondary boilerplate instruction lines when substantive lines exist.
+    const substantive = cleanedLines.filter(line => !/^作答要求[：:]/.test(line))
+    const chosen = substantive.length ? substantive : cleanedLines
+    const joined = chosen.join(' ').replace(/\s+/g, ' ').trim()
+    if (!joined) return ''
+    return joined.slice(0, 44).trimEnd() + '...'
+  }
+
   function getRoundSummary(round) {
-    const text = round?.aiResponse || ''
-    return text.substring(0, 30).replace(/\n/g, ' ') + '...'
+    return extractRoundPreviewText(round)
+  }
+
+  function updateSessionName(sessionId, name) {
+    const targetId = String(sessionId || '').trim()
+    const nextName = String(name || '').trim()
+    if (!targetId || !nextName) return false
+    let updated = false
+    history.value.forEach(item => {
+      if (item?.sessionId === targetId) {
+        item.name = nextName
+        updated = true
+      }
+    })
+    return updated
   }
 
   function getSummary(item) {
@@ -822,6 +880,65 @@ export const useSolutionStore = defineStore('solution', () => {
     return true
   }
 
+  function removeRoundAt(sessionIndex, roundIndex) {
+    if (sessionIndex < 0 || sessionIndex >= history.value.length) return false
+    const item = history.value[sessionIndex]
+    const rounds = item?.rounds || []
+    if (roundIndex < 0 || roundIndex >= rounds.length) return false
+    if (rounds.length <= 1) {
+      return deleteHistory(sessionIndex)
+    }
+
+    const removedRound = rounds[roundIndex]
+    const selectedBefore = locateRoundTarget(selectedRoundTarget.value)
+    const removesSelected = selectedBefore?.item === item && selectedBefore?.round === removedRound
+    const typedTarget = streamTarget.value
+    const removesTypedStream = Boolean(typedTarget && item.sessionId === typedTarget.sessionId &&
+      Number(item.epoch) === Number(typedTarget.epoch) && removedRound.recordId === typedTarget.recordId)
+    const legacyTarget = legacyStreamTarget.value
+    const removesLegacyStream = Boolean(legacyTarget && item.localId === legacyTarget.itemId &&
+      removedRound.localId === legacyTarget.roundId)
+
+    rounds.splice(roundIndex, 1)
+
+    if (removesTypedStream || removesLegacyStream) {
+      resetStreamState()
+      streamTarget.value = null
+      legacyStreamTarget.value = null
+      isLoading.value = false
+      isAppending.value = false
+    }
+
+    if (removesSelected) {
+      const nextRound = rounds[Math.min(roundIndex, rounds.length - 1)]
+      if (nextRound) selectRound(item, nextRound)
+    }
+    return true
+  }
+
+  function removeRound(entry) {
+    if (!entry) return false
+    if (entry.sessionId && entry.recordId) {
+      return removeRoundById(entry.sessionId, entry.recordId)
+    }
+    return removeRoundAt(entry.sessionIndex, entry.roundIndex)
+  }
+
+  function removeRoundById(sessionId, recordId) {
+    const sid = String(sessionId || '').trim()
+    const rid = String(recordId || '').trim()
+    if (!sid || !rid) return false
+    for (let sIdx = 0; sIdx < history.value.length; sIdx += 1) {
+      const item = history.value[sIdx]
+      if (item?.sessionId !== sid) continue
+      const rIdx = (item.rounds || []).findIndex(round => round.recordId === rid)
+      if (rIdx >= 0) {
+        return removeRoundAt(sIdx, rIdx)
+      }
+    }
+    return false
+  }
+
   function scrollContentToBottom() {
     const el = document.getElementById('content')
     if (el) el.scrollTop = el.scrollHeight
@@ -901,11 +1018,11 @@ export const useSolutionStore = defineStore('solution', () => {
     solveControlBusy, solveControlError, currentSolveMode,
     isThinking, thinkingStatusText, thinkingExpanded, isThinkingStalled,
     normalizeErrorDetail, streamingHtml, errorState, historyEntries, currentRounds, currentHistoryItem, isViewingStreamTarget,
-    renderMarkdown, getSummary, getRoundSummary, getRoundsCount, getFullContent, getThinkingPreview,
+    renderMarkdown, getSummary, getRoundSummary, updateSessionName, getRoundsCount, getFullContent, getThinkingPreview,
     selectHistory, selectHistoryEntry, isHistoryEntrySelected,
     handleStreamStart, handleStreamChunk, handleThinkingChunk,
     handleSolution, handleInlineError, clearInlineError, retryRound, cancelCurrentSolve,
     activateQuestionBankSession, handleDesktopSolveEvent, loadRoundImage,
-    setStreamBuffer, setUserScreenshot, resetLiveHistory, deleteHistory, exportImage,
+    setStreamBuffer, setUserScreenshot, resetLiveHistory, deleteHistory, removeRound, removeRoundById, exportImage,
   }
 })

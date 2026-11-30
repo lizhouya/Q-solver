@@ -21,10 +21,11 @@
           :isFirst="idx === 0"
           :isWritable="entry.parent.isWritable === true"
           :deletable="!(entry.parent.isWritable && (solution.isLoading || solution.isAppending || solution.isThinking))"
-          :previewHtml="solution.renderMarkdown(entry.summary)"
+          :roundDeletable="!isEntryBusy(entry)"
           :roundLabel="entry.roundLabel"
           @select="solution.selectHistoryEntry(entry)"
           @delete="solution.deleteHistory(entry.sessionIndex)"
+          @delete-round="handleDeleteRound(entry)"
           @export-image="solution.exportImage(entry.sessionIndex)" />
       </div>
     </div>
@@ -70,8 +71,66 @@
             >
               题型记忆：{{ activeSegmentQuestionType.typeName }}
             </span>
+            <span class="session-state-tag">{{ solution.currentHistoryItem.isWritable ? '后台当前分段' : '只读查看' }}</span>
           </div>
-          <span>{{ solution.currentHistoryItem.isWritable ? '后台当前分段' : '只读查看' }}</span>
+          <div class="session-actions">
+            <template v-if="solution.currentHistoryItem.isWritable">
+              <button
+                type="button"
+                class="session-action-btn"
+                :class="{ busy: questionBank.busy }"
+                :disabled="!questionBank.canExportCurrent || questionBank.busy"
+                :title="segmentExportTitle"
+                @click="questionBank.exportCurrent"
+              >
+                <Icon :name="questionBank.busy ? 'loader' : 'download'" :size="13" :spinning="questionBank.busy" />
+                <span>{{ segmentExportLabel }}</span>
+              </button>
+              <button
+                v-if="questionBank.canEndCurrent"
+                type="button"
+                class="session-action-btn"
+                :disabled="questionBank.busy"
+                title="封存当前段；下一次解题会自动建立新段"
+                @click="questionBank.splitCurrent"
+              >
+                <Icon name="check-circle" :size="13" />
+                <span>结束本段</span>
+              </button>
+              <button
+                type="button"
+                class="session-action-btn session-action-accent"
+                :class="{ busy: questionBank.nextExamSubmitting }"
+                :disabled="questionBank.busy || questionBank.nextExamPending || questionBank.nextExamSubmitting"
+                title="封存当前段并清理本机运行态，准备开始下一套笔试"
+                @click="questionBank.requestStartNextExam"
+              >
+                <Icon name="refresh" :size="13" :spinning="questionBank.nextExamSubmitting" />
+                <span>{{ questionBank.nextExamSubmitting ? '切换中…' : '开始下一套' }}</span>
+              </button>
+            </template>
+            <template v-else-if="solution.currentHistoryItem.sessionId">
+              <button
+                type="button"
+                class="session-action-btn session-action-accent"
+                :disabled="questionBank.busy || Boolean(questionBank.continueSessionWorking)"
+                title="恢复此历史分段为当前活动段"
+                @click="questionBank.continueSession(solution.currentHistoryItem.sessionId)"
+              >
+                <span>{{ questionBank.continueSessionWorking === solution.currentHistoryItem.sessionId ? '切换中…' : '继续此分段' }}</span>
+              </button>
+              <button
+                type="button"
+                class="session-action-btn"
+                :disabled="questionBank.busy"
+                title="导出当前查看的这一历史分段"
+                @click="questionBank.exportSession(solution.currentHistoryItem.sessionId)"
+              >
+                <Icon name="download" :size="13" />
+                <span>导出此分段</span>
+              </button>
+            </template>
+          </div>
         </div>
         <template v-for="(round, idx) in solution.currentRounds" :key="round.recordId || round.localId || idx">
           <div class="chat-round">
@@ -126,7 +185,7 @@
               :content="round.aiResponse"
               :answer-items="round.answerItems || []"
               :answer-copy-text="round.answerCopyText || ''"
-              :model="settingsStore.settings.model"
+              :model="round.model || settingsStore.settings.model"
             />
           </div>
         </template>
@@ -157,6 +216,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useSolutionStore } from '../stores/solution'
+import { useQuestionBankStore } from '../stores/questionbank'
 import { useSettingsStore } from '../stores/settings'
 import { useUIStore } from '../stores/ui'
 import Icon from './Icon.vue'
@@ -172,12 +232,52 @@ import SolveControls from './SolveControls.vue'
 import { extractActiveQuestionType } from '../utils/bilingual-markdown'
 
 const solution = useSolutionStore()
+const questionBank = useQuestionBankStore()
 const settingsStore = useSettingsStore()
 const ui = useUIStore()
+
+function isEntryBusy(entry) {
+  if (!entry) return true
+  if (entry.round?.status === 'running') return true
+  return Boolean(entry.parent?.isWritable && (solution.isLoading || solution.isAppending || solution.isThinking))
+}
+
+async function handleDeleteRound(entry) {
+  if (!entry || isEntryBusy(entry)) return
+  if (entry.sessionId && entry.recordId) {
+    const ok = await questionBank.deleteRecord(entry.sessionId, entry.recordId, true)
+    if (ok && solution.historyEntries.length === 0) {
+      ui.hasStarted = false
+    }
+    return
+  }
+  solution.removeRound(entry)
+  if (solution.historyEntries.length === 0) {
+    ui.hasStarted = false
+  }
+  ui.showToast('已删除该轮记录', 'success')
+}
 
 const isHistoryCollapsed = ref(false)
 const activeRound = computed(() => solution.currentRounds?.[0] || null)
 const activeSegmentQuestionType = computed(() => extractActiveQuestionType(solution.currentHistoryItem?.rounds))
+
+const segmentExportLabel = computed(() => {
+  if (questionBank.status.organizing) {
+    if (questionBank.status.operation === 'exporting') return '导出中…'
+    const done = questionBank.status.progress?.done || 0
+    const total = questionBank.status.progress?.total || 0
+    return total > 0 ? `整理中 ${done}/${total}` : '整理中…'
+  }
+  if (questionBank.exportLoading) return '准备导出…'
+  return '导出题库'
+})
+
+const segmentExportTitle = computed(() => {
+  if (questionBank.busy) return segmentExportLabel.value
+  if (!questionBank.canExportCurrent) return '当前没有可导出的题库分段'
+  return '确认名称、位置和本次是否调用模型后导出当前分段'
+})
 
 function isRoundRunning(round, idx) {
   return solution.isViewingStreamTarget &&
@@ -355,7 +455,47 @@ const hasAnyContent = computed(() => {
 .context-warning { margin-bottom: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--warning-border); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--color-warning); font-size: var(--text-sm); }
 .session-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-4); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
 .session-heading-main { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
-.session-heading > span { color: var(--text-muted); font-size: var(--text-xs); }
+.session-state-tag { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.session-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--duration-fast) ease;
+}
+.session-action-btn:hover:not(:disabled) {
+  background: var(--surface-card-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong, var(--border-default));
+}
+.session-action-btn.session-action-accent {
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
+  color: var(--accent);
+}
+.session-action-btn.session-action-accent:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.session-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.session-action-btn.busy {
+  color: var(--accent);
+  cursor: wait;
+  opacity: 0.8;
+}
 .segment-type-badge {
   display: inline-flex;
   align-items: center;

@@ -87,16 +87,17 @@ type questionBankPreferencesFile struct {
 }
 
 type QuestionBankStatus struct {
-	Root        string                    `json:"root"`
-	Preferences QuestionBankPreferences   `json:"preferences"`
-	Session     *questionbank.SessionInfo `json:"session"`
-	Unsaved     bool                      `json:"unsaved"`
-	Busy        bool                      `json:"busy"`
-	Organizing  bool                      `json:"organizing"`
-	Operation   string                    `json:"operation"`
-	Progress    questionbank.Progress     `json:"progress"`
-	LastExport  questionbank.ExportResult `json:"lastExport"`
-	Message     string                    `json:"message"`
+	Root        string                        `json:"root"`
+	Preferences QuestionBankPreferences       `json:"preferences"`
+	Session     *questionbank.SessionInfo     `json:"session"`
+	NextSegment *questionbank.NextSegmentMeta `json:"nextSegment,omitempty"`
+	Unsaved     bool                          `json:"unsaved"`
+	Busy        bool                          `json:"busy"`
+	Organizing  bool                          `json:"organizing"`
+	Operation   string                        `json:"operation"`
+	Progress    questionbank.Progress         `json:"progress"`
+	LastExport  questionbank.ExportResult     `json:"lastExport"`
+	Message     string                        `json:"message"`
 }
 
 func bankPreferencesPath() (string, error) {
@@ -215,6 +216,10 @@ func (a *App) GetQuestionBankStatus() QuestionBankStatus {
 	}
 	if b.store != nil {
 		status.Root = b.store.Root()
+		if nextMeta := b.store.NextSegmentMeta(); !nextMeta.IsEmpty() {
+			metaCopy := nextMeta
+			status.NextSegment = &metaCopy
+		}
 		session, dirty := b.store.Snapshot()
 		status.Unsaved = dirty
 		if session != nil {
@@ -881,10 +886,17 @@ func (a *App) questionBankExportConfigForLocked(autoOrganize bool) (config.Confi
 		return config.Config{}, fmt.Errorf("本次已启用模型整理，请先配置支持图片的模型")
 	}
 	cfg := a.configManager.Get()
-	if cfg.APIKey == "" || cfg.Model == "" {
-		return cfg, fmt.Errorf("本次已启用模型整理，请先配置支持图片的模型")
+	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.Model) == "" {
+		return cfg, fmt.Errorf("本次已启用模型整理，请先配置接口地址和模型")
 	}
 	return cfg, nil
+}
+
+func organizeModelForProvider(provider llm.Provider, fallbackModel string) string {
+	if _, routed := provider.(*llm.RouterProvider); routed {
+		return ""
+	}
+	return fallbackModel
 }
 
 func (a *App) questionBankExportConfigLocked() (QuestionBankPreferences, config.Config, error) {
@@ -960,7 +972,7 @@ func (a *App) startQuestionBankOrganizeLocked(targetID string, cfg config.Config
 		if retryFailedOnly {
 			run = store.RetryFailedSession
 		}
-		organizeErr := run(ctx, targetID, provider, cfg.Model, func(progress questionbank.Progress) {
+		organizeErr := run(ctx, targetID, provider, organizeModelForProvider(provider, cfg.Model), func(progress questionbank.Progress) {
 			b.mu.Lock()
 			b.progress = progress
 			b.mu.Unlock()
@@ -1011,7 +1023,7 @@ func (a *App) PrepareQuestionBankSegment(sessionID string) error {
 		b.mu.Unlock()
 		return err
 	}
-	provider, err := llm.NewProvider(cfg)
+	provider, err := llm.NewRoutedProvider(cfg, a.handleLLMRouteDecision)
 	if err != nil {
 		b.mu.Unlock()
 		return err
@@ -1051,7 +1063,7 @@ func (a *App) RetryFailedQuestionBankRecords(sessionID string) error {
 		b.mu.Unlock()
 		return err
 	}
-	provider, err := llm.NewProvider(cfg)
+	provider, err := llm.NewRoutedProvider(cfg, a.handleLLMRouteDecision)
 	if err != nil {
 		b.mu.Unlock()
 		return err
@@ -1087,7 +1099,7 @@ func (a *App) startQuestionBankExportWithOptionsLocked(targetID string, provider
 		defer cancel()
 		var organizeErr error
 		if provider != nil {
-			organizeErr = store.OrganizeSession(ctx, targetID, provider, cfg.Model, func(progress questionbank.Progress) {
+			organizeErr = store.OrganizeSession(ctx, targetID, provider, organizeModelForProvider(provider, cfg.Model), func(progress questionbank.Progress) {
 				b.mu.Lock()
 				b.progress = progress
 				b.mu.Unlock()
@@ -1213,7 +1225,7 @@ func (a *App) ExportCurrentQuestionBankSegment() error {
 	}
 	var provider llm.Provider
 	if preferences.AutoOrganize {
-		provider, err = llm.NewProvider(cfg)
+		provider, err = llm.NewRoutedProvider(cfg, a.handleLLMRouteDecision)
 		if err != nil {
 			b.mu.Unlock()
 			return err
@@ -1247,7 +1259,7 @@ func (a *App) ExportQuestionBankSession(id string) error {
 	}
 	var provider llm.Provider
 	if preferences.AutoOrganize {
-		provider, err = llm.NewProvider(cfg)
+		provider, err = llm.NewRoutedProvider(cfg, a.handleLLMRouteDecision)
 		if err != nil {
 			b.mu.Unlock()
 			return err

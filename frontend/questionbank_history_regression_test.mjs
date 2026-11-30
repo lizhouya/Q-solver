@@ -90,6 +90,9 @@ function setup(overrides = {}) {
     exportQuestionBankSegment: async request => { calls.push(['export', { ...request }]) },
     splitQuestionBankSegment: async () => { calls.push(['split']) },
     discardQuestionBankSegment: async confirmed => { calls.push(['discard', confirmed]) },
+    renameQuestionBankSession: async (id, name) => { calls.push(['rename', id, name]); return { id, name } },
+    deleteQuestionBankSession: async (id, confirmed) => { calls.push(['delete-session', id, confirmed]) },
+    openQuestionBankExportDirectory: async dir => { calls.push(['open-export-dir', dir]) },
     startNextExam: async confirmed => { calls.push(['start-next-exam', confirmed]) },
     restoreFocus: async () => {},
     removeFocus: async () => {},
@@ -510,7 +513,15 @@ assert.ok(panel.includes('session.id === bank.selectedSessionId && bank.detailLo
 assert.ok(panel.includes('session.id === bank.sessionDetail?.id">正在浏览'))
 assert.ok(panel.includes('session.id === bank.selectedSessionId && bank.detailError">读取失败'))
 assert.ok(panel.includes('该分段没有提交记录，因此没有可显示的题目或答案'))
-assert.ok(panel.includes("Number(session.count || 0) > 0 && ['ended', 'exported'].includes(session.state)"))
+assert.ok(panel.includes("Number(session.count || 0) > 0 && ['ended', 'exported', 'paused'].includes(session.state)"))
+assert.ok(panel.includes('导出本段…'))
+assert.ok(panel.includes('打开文件夹'))
+assert.ok(panel.includes('复制路径'))
+assert.ok(panel.includes('重命名'))
+assert.ok(panel.includes('确认删除'))
+assert.ok(panel.includes('background: var(--surface-popover);'))
+assert.equal(panel.includes('window.confirm('), false)
+assert.equal(/\bconfirm\s*\(/.test(panel), false)
 assert.ok(panel.includes('另有 {{ bank.sessionHidden }} 个更早分段仅保留在题库文件夹中'))
 assert.ok(panel.includes('已清空，仅保留本地历史；不可恢复、整理或导出'))
 assert.ok(panel.includes('正在整理并生成建议'))
@@ -544,12 +555,21 @@ assert.ok(modal.includes('已整理 {{ bank.exportDraft.organizedRecords }} 条�
 assert.ok(modal.includes('共 {{ bank.exportDraft.structuredQuestions }} 道题'))
 assert.ok(apiSource.includes("retryFailedQuestionBankRecords: (sessionID) => callApp('RetryFailedQuestionBankRecords', sessionID)"))
 
-// Change 021 静态接线契约：按钮与快捷键共用 Store 请求函数，App 只挂一个独立确认层。
+// Change 021 & 054 静态接线契约：分段级操作（导出题库/结束本段/开始下一套）统一位于 SolveView 当前分段栏，ActionBar 仅保留轮次复制操作；App 只挂一个独立确认层。
 const actionBar = fs.readFileSync(new URL('./src/components/ActionBar.vue', import.meta.url), 'utf8')
+const solveView = fs.readFileSync(new URL('./src/components/SolveView.vue', import.meta.url), 'utf8')
 const app = fs.readFileSync(new URL('./src/App.vue', import.meta.url), 'utf8')
 const nextExamConfirm = fs.readFileSync(new URL('./src/components/NextExamConfirm.vue', import.meta.url), 'utf8')
-assert.ok(actionBar.includes('开始下一套'))
-assert.ok(actionBar.includes('@click="questionBank.requestStartNextExam"'))
+assert.equal(actionBar.includes('开始下一套'), false)
+assert.equal(actionBar.includes('导出题库'), false)
+assert.equal(actionBar.includes('结束本段'), false)
+assert.ok(actionBar.includes(':disabled="!content || copying"'))
+assert.ok(solveView.includes('开始下一套'))
+assert.ok(solveView.includes('@click="questionBank.requestStartNextExam"'))
+assert.ok(solveView.includes('@click="questionBank.exportCurrent"'))
+assert.ok(solveView.includes('@click="questionBank.splitCurrent"'))
+assert.ok(solveView.includes(':model="round.model || settingsStore.settings.model"'))
+assert.ok(solveView.includes('导出此分段'))
 assert.ok(app.includes("on('request-start-next-exam', questionBank.requestStartNextExam)"))
 assert.equal((app.match(/<NextExamConfirm\s*\/>/g) || []).length, 1)
 assert.equal((app.match(/import NextExamConfirm from '\.\/components\/NextExamConfirm\.vue'/g) || []).length, 1)
@@ -567,5 +587,75 @@ assert.ok(nextExamConfirm.includes('同步端当前显示'))
 assert.equal(nextExamConfirm.includes('useMobileStore'), false)
 assert.equal(nextExamConfirm.includes('clearMobileDisplay'), false)
 assert.ok(apiSource.includes("startNextExam: (confirmed) => callApp('StartNextExam', confirmed)"))
+assert.ok(apiSource.includes("renameQuestionBankSession: (id, name) => callApp('RenameQuestionBankSession', id, name)"))
+assert.ok(apiSource.includes("deleteQuestionBankSession: (id, confirmed) => callApp('DeleteQuestionBankSession', id, confirmed)"))
+assert.ok(apiSource.includes("openQuestionBankExportDirectory: (dir) => callApp('OpenQuestionBankExportDirectory', dir)"))
+
+// Change 050 & 051：行内重命名联动实时会话名、归档删除、打开目录及面板内切换下一套。
+const updatedNames = []
+h = setup()
+h.store.visible = true
+let recentLoads = 0
+h.api.listRecentQuestionBankSessions = async () => {
+  recentLoads += 1
+  return { sessions: [], total: 0, hidden: 0, limit: 20 }
+}
+assert.equal(await h.store.renameSession('session-a', '  '), false)
+assert.equal(await h.store.renameSession('session-a', '美团_一面笔试'), true)
+assert.deepEqual(h.calls.at(-1), ['rename', 'session-a', '美团_一面笔试'])
+assert.equal(await h.store.deleteArchivedSession('session-a', false), false)
+h.store.selectedSessionId = 'session-a'
+h.store.sessionDetail = { id: 'session-a', records: [] }
+assert.equal(await h.store.deleteArchivedSession('session-a', true), true)
+assert.deepEqual(h.calls.at(-1), ['delete-session', 'session-a', true])
+assert.equal(h.store.selectedSessionId, '')
+assert.equal(h.store.sessionDetail, null)
+assert.equal(await h.store.openExportDirectory('D:/exports/session-a'), true)
+assert.deepEqual(h.calls.at(-1), ['open-export-dir', 'D:/exports/session-a'])
+
+const loadsBeforeNextExam = recentLoads
+assert.equal(h.store.requestStartNextExam(), true)
+assert.equal(await h.store.confirmStartNextExam(), true)
+assert.equal(recentLoads, loadsBeforeNextExam + 1)
+
+// Change 052：开始下一套支持携带命名元数据并在导出时复用。
+h = setup({
+  startNextExamWithMeta: async (confirmed, meta) => { h.calls.push(['start-next-exam-meta', confirmed, { ...meta }]) },
+})
+assert.equal(h.store.requestStartNextExam(), true)
+h.store.nextExamMeta.name = '华为销服英语'
+h.store.nextExamMeta.company = '华为'
+h.store.nextExamMeta.type = '英语'
+assert.equal(await h.store.confirmStartNextExam(), true)
+assert.deepEqual(h.calls.at(-1), ['start-next-exam-meta', true, { name: '华为销服英语', company: '华为', issuer: '', type: '英语' }])
+assert.equal(h.store.nextExamMeta.name, '')
+
+assert.ok(panel.includes('开始下一套'))
+assert.ok(panel.includes('@click="bank.requestStartNextExam"'))
+assert.ok(panel.includes('sessionTitle(bank.status.session)'))
+assert.ok(panel.includes('nextSegmentLabel'))
+assert.ok(nextExamConfirm.includes('background: var(--surface-popover);'))
+assert.ok(nextExamConfirm.includes('questionBank.nextExamMeta.name'))
+assert.ok(modal.includes('qb-export-progress'))
+assert.ok(modal.includes('取消整理'))
+assert.ok(modal.includes('qb-mode-card'))
+assert.ok(modal.includes('showMetaFields'))
+assert.ok(apiSource.includes("startNextExamWithMeta: (confirmed, meta) => callApp('StartNextExamWithMeta', confirmed, meta)"))
+assert.ok(apiSource.includes("deleteQuestionBankRecord: (sessionId, recordId, confirmed) => callApp('DeleteQuestionBankRecord', sessionId, recordId, confirmed)"))
+assert.ok(panel.includes('删除此提交'))
+
+// Change 053：题库 store 单轮删除调用后端接口并联动移除实时轮次。
+const removedRounds = []
+h = setup({
+  deleteQuestionBankRecord: async (sessionId, recordId, confirmed) => {
+    h.calls.push(['delete-record', sessionId, recordId, confirmed])
+    return { id: sessionId, count: 2 }
+  },
+})
+assert.equal(await h.store.deleteRecord('session-a', 'rec-1', false), false)
+assert.equal(await h.store.deleteRecord('session-a', 'rec-1', true), true)
+assert.deepEqual(h.calls.at(-1), ['delete-record', 'session-a', 'rec-1', true])
+void removedRounds
+void updatedNames
 
 console.log('Question bank history regression tests passed')

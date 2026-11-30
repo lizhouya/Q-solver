@@ -11,13 +11,16 @@ assert.ok(screenshots.includes('scopeKey: { type: String, required: true }'))
 assert.ok(screenshots.includes('watch(() => props.scopeKey'))
 assert.ok(screenshots.includes('expandedImages.value = new Set()'))
 
-// 每张截图使用可访问的独立开关，展开后按钮或图片都能收起。
+// 每张截图使用可访问的独立开关；点击顶部开关展开/收起，左键点击已展开图片直接放大预览。
 assert.ok(screenshots.includes(':aria-expanded="isExpanded(image)"'))
 assert.ok(screenshots.includes('显示截图（'))
 assert.ok(screenshots.includes('隐藏截图（'))
 assert.ok(screenshots.includes('@click="toggleImage(image)"'))
-assert.ok(screenshots.includes('@click="collapseImage(image)"'))
-assert.ok(screenshots.includes(':aria-label="`隐藏题目截图 ${image.index + 1}`"'))
+assert.ok(screenshots.includes('@click="openPreview(image)"'))
+assert.ok(screenshots.includes(':aria-label="`放大查看题目截图 ${image.index + 1}`"'))
+assert.ok(screenshots.includes('cursor: zoom-in;'))
+assert.equal(screenshots.includes('round-shot-zoom'), false)
+assert.equal(screenshots.includes('round-shot-enlarge-bar'), false)
 assert.match(screenshots, /:focus-visible/)
 
 // 只有展开且未缓存、未加载时才继续调用既有 load 事件。
@@ -33,5 +36,13 @@ assert.ok(solveView.includes(':scope-key="roundScopeKey(round, idx)"'))
 assert.ok(solveView.includes('@load="solution.loadRoundImage"'))
 assert.ok(solveView.includes('solution.currentHistoryItem'))
 assert.ok(solveView.includes('round.recordId || round.localId || idx'))
+
+// Change 053：新增截图放大灯箱（缩放/切图/Esc关闭）且同排卡片顶部对齐不拉高留白。
+assert.ok(screenshots.includes('align-items: start;'))
+assert.ok(screenshots.includes('openPreview(image)'))
+assert.ok(screenshots.includes('class="shot-lightbox"'))
+assert.ok(screenshots.includes('onWheelZoom'))
+assert.ok(screenshots.includes('stepPreview(-1)'))
+assert.ok(screenshots.includes('stepPreview(1)'))
 
 console.log('Round screenshots regression tests passed')

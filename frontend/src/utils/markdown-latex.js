@@ -5,6 +5,7 @@
 import { marked } from 'marked'
 import katex from 'katex'
 import hljs from 'highlight.js/lib/common'
+import { enhanceBilingualLayout } from './bilingual-markdown.js'
 
 // ==================== 缓存系统 ====================
 
@@ -164,6 +165,7 @@ export function renderMarkdownWithLatex(md) {
     const { text, placeholders } = preprocessLatex(md)
     let html = marked.parse(text)
     html = postprocessLatex(html, placeholders)
+    html = enhanceBilingualLayout(html)
 
     setToCache(cacheKey, html)
 

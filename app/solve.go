@@ -1,6 +1,7 @@
 package app
 
 import (
+	"Q-Solver/pkg/answersummary"
 	"Q-Solver/pkg/llm"
 	"Q-Solver/pkg/logger"
 	"Q-Solver/pkg/questionbank"
@@ -414,6 +415,13 @@ func (a *App) solveInternal(ctx context.Context, taskID int64, run solveRunReque
 	req := solution.Request{Config: cfg, Screenshots: run.screenshots}
 	if capture.store != nil && capture.recordID != "" {
 		req.NumberingContext = capture.store.CurrentNumberingContext(capture.recordID)
+		req.QuestionTypeContext = capture.store.CurrentQuestionTypeContext(capture.recordID)
+	} else {
+		a.conversationMu.Lock()
+		if conversationEpoch == a.conversationEpoch {
+			req.QuestionTypeContext = a.fallbackQuestionType
+		}
+		a.conversationMu.Unlock()
 	}
 	conversationBefore := a.solver.SnapshotConversation()
 	ok := a.solver.Solve(ctx, req, solution.Callbacks{EmitEvent: capture.Emit})
@@ -426,6 +434,11 @@ func (a *App) solveInternal(ctx context.Context, taskID int64, run solveRunReque
 	}
 	refs := append([]questionbank.ConversationTurnRef(nil), a.conversationRefs...)
 	answer := capture.Answer()
+	if ok && strings.TrimSpace(answer) != "" && currentEpoch && !capture.RequiresPersistence() {
+		if qt, found := answersummary.ParseQuestionTypeContext(answer); found {
+			a.fallbackQuestionType = qt
+		}
+	}
 	if ok && strings.TrimSpace(answer) != "" {
 		if cfg.KeepContext && currentEpoch && capture.RequiresPersistence() {
 			refs = append(refs, questionbank.ConversationTurnRef{SessionID: capture.sessionID, RecordID: capture.recordID})

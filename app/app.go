@@ -1,6 +1,7 @@
 package app
 
 import (
+	"Q-Solver/pkg/answersummary"
 	"Q-Solver/pkg/config"
 	"Q-Solver/pkg/llm"
 	"Q-Solver/pkg/logger"
@@ -35,10 +36,11 @@ type App struct {
 	screenService   *screen.Service
 	solver          *solution.Solver
 
-	conversationMu    sync.Mutex
-	conversationEpoch uint64
-	conversationRefs  []questionbank.ConversationTurnRef
-	screenshotBuffer  []string
+	conversationMu       sync.Mutex
+	conversationEpoch    uint64
+	conversationRefs     []questionbank.ConversationTurnRef
+	fallbackQuestionType answersummary.QuestionTypeContext
+	screenshotBuffer     []string
 	solveAttempts     *solveAttemptTracker
 	pendingSolveMode  SolveMode
 
@@ -83,6 +85,10 @@ func NewApp() *App {
 	return app
 }
 
+func (a *App) clearFallbackQuestionTypeLocked() {
+	a.fallbackQuestionType = answersummary.QuestionTypeContext{}
+}
+
 // setupTray 创建并启动系统托盘（003 Phase 3）。
 // 失败仅降级（记录日志），绝不影响主流程；托盘只是恢复入口（D-003-003）。
 func (a *App) setupTray() {
@@ -111,6 +117,7 @@ func (a *App) Startup(ctx context.Context) {
 	a.screenService.Startup(ctx)
 
 	a.llmService = llm.NewService(a.configManager.Get(), a.configManager)
+	a.llmService.SetRouteObserver(a.handleLLMRouteDecision)
 	a.solver = solution.NewSolver(a.llmService.GetProvider())
 	a.restoreCurrentQuestionBankConversation()
 	a.resumeService = resume.NewService(a.configManager.Get(), a.configManager)

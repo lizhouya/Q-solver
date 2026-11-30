@@ -13,6 +13,7 @@ const (
 	LegacyConnectionProfileID         = "legacy-current"
 	MaxConnectionProfiles             = 20
 	MaxConnectionProfileNameBytes     = 64
+	MaxImportedModelsPerProfile       = 200
 	ProfileErrorLoadFailed            = "profile_load_failed"
 	ProfileErrorNotFound              = "profile_not_found"
 	ProfileErrorInvalid               = "profile_invalid"
@@ -57,9 +58,44 @@ func cloneStringMap(source map[string]string) map[string]string {
 	return result
 }
 
+func cloneStringSlice(source []string) []string {
+	if len(source) == 0 {
+		return nil
+	}
+	result := make([]string, len(source))
+	copy(result, source)
+	return result
+}
+
+// NormalizeImportedModels 清洗、去重并限制单个 API 保存的模型清单数量，确保默认模型包含在内。
+func NormalizeImportedModels(models []string, defaultModel string) []string {
+	seen := make(map[string]struct{}, len(models)+1)
+	result := make([]string, 0, len(models)+1)
+	appendUnique := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || len(result) >= MaxImportedModelsPerProfile {
+			return
+		}
+		if _, exists := seen[trimmed]; exists {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		result = append(result, trimmed)
+	}
+	for _, model := range models {
+		appendUnique(model)
+	}
+	appendUnique(defaultModel)
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
 func cloneConnectionProfile(source ConnectionProfile) ConnectionProfile {
 	result := source
 	result.ExtraHeaders = cloneStringMap(source.ExtraHeaders)
+	result.ImportedModels = cloneStringSlice(source.ImportedModels)
 	return result
 }
 
@@ -104,6 +140,11 @@ func normalizeConnectionProfile(profile ConnectionProfile) (ConnectionProfile, e
 		return ConnectionProfile{}, profileError(ProfileErrorInvalid)
 	}
 	result := profileFromConnectionConfig(normalized, profile.ID, strings.TrimSpace(profile.Name))
+	result.ProviderID = strings.TrimSpace(profile.ProviderID)
+	result.ImportedModels = NormalizeImportedModels(profile.ImportedModels, result.Model)
+	if strings.TrimSpace(result.Model) == "" && len(result.ImportedModels) > 0 {
+		result.Model = result.ImportedModels[0]
+	}
 	return result, nil
 }
 
@@ -338,6 +379,14 @@ func DeleteConnectionProfile(cfg *Config, id string) error {
 		}
 	}
 	cfg.ConnectionProfiles = profiles
+	if strings.TrimSpace(cfg.SecondaryConnectionProfileID) == id {
+		cfg.SecondaryConnectionProfileID = ""
+		cfg.SecondaryModel = ""
+	}
+	if strings.TrimSpace(cfg.FallbackConnectionProfileID) == id {
+		cfg.FallbackConnectionProfileID = ""
+		cfg.FallbackModel = ""
+	}
 	return nil
 }
 
@@ -345,6 +394,7 @@ func ApplyProfileToActiveConnection(cfg *Config, profile ConnectionProfile) {
 	if cfg == nil {
 		return
 	}
+	sameProfile := strings.TrimSpace(cfg.ActiveConnectionProfileID) == profile.ID
 	cfg.ActiveConnectionProfileID = profile.ID
 	cfg.ConnectionMode = ConnectionModeDirect
 	cfg.APIKey = profile.APIKey
@@ -357,5 +407,15 @@ func ApplyProfileToActiveConnection(cfg *Config, profile ConnectionProfile) {
 	cfg.ResponseJSONPointer = profile.ResponseJSONPointer
 	cfg.AuthHeader = profile.AuthHeader
 	cfg.AuthPrefix = profile.AuthPrefix
-	cfg.Model = profile.Model
+
+	selectedModel := strings.TrimSpace(profile.Model)
+	if sameProfile && strings.TrimSpace(cfg.PrimaryModel) != "" {
+		selectedModel = strings.TrimSpace(cfg.PrimaryModel)
+	} else if selectedModel == "" && len(profile.ImportedModels) > 0 {
+		selectedModel = strings.TrimSpace(profile.ImportedModels[0])
+	}
+	cfg.Model = selectedModel
+	if !sameProfile {
+		cfg.PrimaryModel = selectedModel
+	}
 }

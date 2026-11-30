@@ -2,16 +2,24 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 const provider = fs.readFileSync(new URL('./src/components/ProviderSelect.vue', import.meta.url), 'utf8')
+const providerCatalog = fs.readFileSync(new URL('./src/utils/api-providers.js', import.meta.url), 'utf8')
 assert.equal(provider.includes('connectionMode'), false, 'provider page must not expose connection mode')
 assert.equal(provider.includes('update:connectionMode'), false)
-assert.ok(provider.includes('CCR 本地网关'), 'CCR must remain a preset')
-assert.ok(provider.includes('http://127.0.0.1:3456/v1'), 'CCR preset must use the canonical local root')
+assert.ok(providerCatalog.includes('CCR 本地网关'), 'CCR must remain a preset')
+assert.ok(providerCatalog.includes('http://127.0.0.1:3456/v1'), 'CCR preset must use the canonical local root')
 assert.ok(provider.includes("'select-preset'"), 'preset selection must emit draft-only intent')
 const protocolSelect = provider.match(/<select[^>]*:value="apiProtocol"[^>]*>([\s\S]*?)<\/select>/)?.[1] || ''
-assert.deepEqual([...protocolSelect.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]), ['openai_chat', 'custom_json'], 'API UI must expose exactly two modes')
+assert.deepEqual(
+  [...protocolSelect.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]),
+  ['openai_chat', 'anthropic_messages', 'openai_responses', 'custom_json'],
+  'API UI must expose all four native/template protocols',
+)
 assert.equal(provider.includes('overview-card'), false, 'compact API form must not have an overview card')
 const advanced = provider.match(/<details class="advanced-card">([\s\S]*?)<\/details>/)?.[1] || ''
 const basic = provider.slice(0, provider.indexOf('<details'))
+const picker = fs.readFileSync(new URL('./src/components/ApiVendorPicker.vue', import.meta.url), 'utf8')
+assert.ok(picker.includes('添加供应商'))
+assert.ok(basic.includes('更换'))
 assert.ok(basic.includes('请求地址'))
 assert.ok(basic.includes('API Key'))
 assert.equal(basic.includes('Endpoint Path'), false, 'compatibility fields must be collapsed')
@@ -61,7 +69,7 @@ assert.ok(modal.includes('settingsStore.legacyMigrationNotice'))
 assert.match(modal, /:disabled="[^"]*!settingsStore.canRefreshModelCatalog/, 'custom mode refresh must be disabled')
 assert.ok(modal.includes('自定义模板模式请手动填写模型'))
 assert.ok(modal.includes('保存 API 设置'))
-assert.ok(modal.includes('刷新候选模型'))
+assert.ok(modal.includes('获取模型列表'))
 assert.ok(modal.includes('测试 API 连接'))
 assert.ok(modal.includes('<details'))
 assert.ok(modal.includes('图片实测'))

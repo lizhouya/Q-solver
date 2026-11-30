@@ -7,6 +7,15 @@
           <Icon name="camera" :size="14" />
           <span>截图解题</span>
         </div>
+        <button
+          type="button"
+          class="routing-mode-pill"
+          :class="`mode-${settingsStore.settings.routingStrategy || 'single'}`"
+          :title="`当前模型编排：${settingsStore.routingStrategyLabel}（点击或按 ${settingsStore.cycleRoutingShortcut} 轮换）`"
+          @click="settingsStore.cycleRoutingMode"
+        >
+          <span>{{ settingsStore.routingStrategyLabel }}</span>
+        </button>
       </div>
 
       <div class="bar-right" style="--wails-draggable: no-drag">
@@ -82,6 +91,10 @@
           <div class="sp-row">
             <span class="sp-label">使用模型</span>
             <span class="sp-value model">{{ settingsStore.settings.model || '未设置' }}</span>
+          </div>
+          <div class="sp-row">
+            <span class="sp-label">编排模式</span>
+            <span class="sp-value ok">{{ settingsStore.routingStrategyLabel }}（{{ settingsStore.cycleRoutingShortcut }}）</span>
           </div>
           <div class="sp-row">
             <span class="sp-label">隐身模式</span>
@@ -258,6 +271,40 @@ function showSettingsTooltip() {
 <style scoped>
 .bar-btn.bank-btn { font-size: 11px; width: auto; padding-inline: 7px; white-space: nowrap; }
 .bank-btn.recording { color: var(--accent); }
+.routing-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--duration-fast) ease;
+  white-space: nowrap;
+}
+.routing-mode-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.routing-mode-pill.mode-fallback {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--color-warning);
+}
+.routing-mode-pill.mode-hedged {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+  color: var(--accent);
+}
+.routing-mode-pill.mode-race {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--color-success);
+}
 .top-bar-wrapper {
   align-self: center;
   padding: 44px var(--sp-4) var(--sp-2);

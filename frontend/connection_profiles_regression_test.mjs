@@ -67,14 +67,17 @@ function setup(overrides = {}) {
       calls.push(['save-profile', clone(draft)])
       const id = draft.id || 'generated-profile-id'
       const name = draft.name || 'new.example.test · OpenAI Chat'
-      profiles[id] = { id, name, connection: clone(draft.connection) }
-      activeID = id
+      const shouldActivate = draft.activate === undefined ? true : Boolean(draft.activate)
+      profiles[id] = { id, name, providerId: draft.providerId || '', models: clone(draft.models || []), connection: clone(draft.connection) }
+      if (shouldActivate) activeID = id
       return {
         success: true,
         profile: {
-          id, name, addressLabel: new URL(draft.connection.baseURL).hostname,
+          id, name, providerId: draft.providerId || '',
+          addressLabel: new URL(draft.connection.baseURL).hostname,
           apiProtocol: draft.connection.apiProtocol, model: draft.connection.model,
-          active: true, apiKeySet: Boolean(draft.connection.apiKey),
+          models: clone(draft.models || [draft.connection.model]),
+          active: id === activeID, apiKeySet: Boolean(draft.connection.apiKey),
           templateSet: Boolean(draft.connection.requestTemplate),
         },
         connection: {
@@ -160,26 +163,28 @@ h.store.tempSettings.baseURL = 'https://new.example.test/v1'
 h.store.tempSettings.model = 'new-model'
 h.store.tempSettings.apiKey = 'new-test-key'
 assert.equal(await h.store.saveConnectionSettings(), true)
-assert.equal(h.store.activeConnectionProfileID, 'generated-profile-id')
+assert.equal(h.store.activeConnectionProfileID, 'profile-a', 'warehouse save must not hijack active primary profile')
 assert.equal(h.store.selectedConnectionProfileID, 'generated-profile-id')
 assert.equal(h.store.connectionProfileName, 'new.example.test · OpenAI Chat')
-assert.equal(h.store.settings.apiKey, 'new-test-key')
+assert.equal(h.store.settings.apiKey, 'test-a', 'active primary key remains intact on warehouse save')
 const connectionSave = h.calls.find(call => call[0] === 'save-profile')[1]
 assert.equal(connectionSave.id, '')
 assert.equal(connectionSave.name, '')
+assert.equal(connectionSave.activate, false)
+assert.deepEqual(connectionSave.models, ['new-model'])
 assert.equal(connectionSave.connection.baseURL, 'https://new.example.test/v1')
 
 h = setup()
 await h.store.loadSettings()
-await h.store.selectConnectionProfile('profile-b')
-h.store.tempSettings.model = 'model-b-updated'
+h.store.selectPrimaryProfileForOrchestration('profile-b')
+h.store.tempSettings.primaryModel = 'model-b-updated'
 assert.equal(await h.store.saveSettings({ close: false }), true)
 const fullPayload = h.calls.find(call => call[0] === 'full-save')[1]
-assert.equal(fullPayload.connectionProfileId, 'profile-b')
-assert.equal(fullPayload.connectionProfileName, 'B 连接')
+assert.equal(fullPayload.skipConnectionUpsert, true)
+assert.equal(fullPayload.primaryConnectionProfileId, 'profile-b')
+assert.equal(fullPayload.primaryModel, 'model-b-updated')
 assert.equal(Object.hasOwn(fullPayload, 'connectionProfiles'), false)
 assert.equal(Object.hasOwn(fullPayload, 'modelHistory'), false)
-assert.equal(h.store.activeConnectionProfileID, 'profile-b')
 
 h = setup()
 await h.store.loadSettings()
@@ -231,9 +236,8 @@ const profileSource = fs.readFileSync(profileComponentURL, 'utf8')
 const modalSource = fs.readFileSync(new URL('./src/components/SettingsModal.vue', import.meta.url), 'utf8')
 const modelSource = fs.readFileSync(new URL('./src/components/ModelSelect.vue', import.meta.url), 'utf8')
 assert.ok(modalSource.includes('<ConnectionProfileManager'))
-assert.ok(profileSource.includes('已配置连接'))
-assert.ok(profileSource.includes('新建连接'))
-assert.ok(profileSource.includes('记录名称'))
+assert.ok(profileSource.includes('已保存 API'))
+assert.ok(profileSource.includes('+ 添加供应商'))
 assert.ok(profileSource.includes('确认删除'))
 assert.equal(profileSource.includes('confirm('), false)
 assert.equal(modelSource.includes('savedModels'), false)

@@ -81,7 +81,7 @@ assert.equal(await h.store.refreshModels(), true, 'keyless model refresh must be
 assert.equal(await h.store.testTextConnection(), true, 'keyless text probe must be allowed')
 assert.equal(await h.store.saveConnectionSettings(), true, 'keyless connection save must be allowed')
 const saveCall = h.calls.find(call => call[0] === 'connection-save')
-assert.deepEqual(Object.keys(saveCall[1]).sort(), ['connection', 'id', 'name'])
+assert.deepEqual(Object.keys(saveCall[1]).sort(), ['activate', 'connection', 'id', 'models', 'name', 'providerId'])
 assert.deepEqual(Object.keys(saveCall[1].connection).sort(), [
   'apiKey', 'apiProtocol', 'authHeader', 'authPrefix', 'baseURL', 'connectionMode',
   'endpointPath', 'extraHeaders', 'model', 'requestTemplate', 'responseFormat', 'responseJSONPointer',
@@ -155,7 +155,7 @@ assert.equal(customProbe.responseJSONPointer, '/result/text')
 assert.equal(customProbe.authHeader, 'Authorization')
 assert.equal(customProbe.authPrefix, 'Bearer ')
 
-const legacyResponses = {
+const nativeResponses = {
   ...fixture,
   apiProtocol: 'openai_responses',
   baseURL: 'https://api.example.com/v1',
@@ -163,41 +163,31 @@ const legacyResponses = {
   model: 'responses-model',
 }
 h = setup({
-  getConnectionProfile: async () => ({ success: true, profile: { id: 'profile-a', name: '旧 Responses', connection: { ...legacyResponses } } }),
+  getConnectionProfile: async () => ({ success: true, profile: { id: 'profile-a', name: '原生 Responses', connection: { ...nativeResponses } } }),
 })
 await h.store.loadSettings()
 await h.store.openSettings()
-assert.equal(h.store.settings.apiProtocol, 'openai_responses', 'saved legacy protocol must remain unchanged before save')
-assert.equal(h.store.tempSettings.apiProtocol, 'custom_json')
-assert.equal(h.store.tempSettings.baseURL, 'https://api.example.com/v1/responses')
-assert.equal(h.store.tempSettings.requestTemplate.includes('{{responses_input}}'), true)
-assert.equal(h.store.tempSettings.responseJSONPointer, '/output/0/content/0/text')
-assert.match(h.store.legacyMigrationNotice, /OpenAI Responses/)
-assert.equal(h.calls.length, 0, 'legacy migration must not save or call the network while opening')
+assert.equal(h.store.settings.apiProtocol, 'openai_responses')
+assert.equal(h.store.tempSettings.apiProtocol, 'openai_responses', 'native OpenAI Responses must not be downgraded to custom_json')
+assert.equal(h.store.tempSettings.endpointPath, '/responses')
+assert.equal(h.calls.length, 0, 'opening native protocol must not call network')
 
-const legacyAnthropic = {
+const nativeAnthropic = {
   ...fixture,
   apiProtocol: 'anthropic_messages',
   baseURL: 'https://api.anthropic.com',
   endpointPath: '/v1/messages',
   extraHeaders: {},
-  model: 'anthropic-model',
+  model: 'claude-3-7-sonnet',
 }
 h = setup({
-  getConnectionProfile: async () => ({ success: true, profile: { id: 'profile-a', name: '旧 Anthropic', connection: { ...legacyAnthropic } } }),
+  getConnectionProfile: async () => ({ success: true, profile: { id: 'profile-a', name: '原生 Claude', connection: { ...nativeAnthropic } } }),
 })
 await h.store.loadSettings()
 await h.store.openSettings()
 assert.equal(h.store.settings.apiProtocol, 'anthropic_messages')
-assert.equal(h.store.tempSettings.apiProtocol, 'custom_json')
-assert.equal(h.store.tempSettings.baseURL, 'https://api.anthropic.com/v1/messages')
-assert.equal(h.store.tempSettings.requestTemplate.includes('{{anthropic_system}}'), true)
-assert.equal(h.store.tempSettings.requestTemplate.includes('{{anthropic_messages}}'), true)
-assert.equal(h.store.tempSettings.responseJSONPointer, '/content/0/text')
-assert.equal(h.store.tempSettings.authHeader, 'x-api-key')
-assert.equal(h.store.tempSettings.authPrefix, '')
-assert.equal(JSON.parse(h.store.extraHeadersText)['anthropic-version'], '2023-06-01')
-assert.match(h.store.legacyMigrationNotice, /Anthropic Messages/)
+assert.equal(h.store.tempSettings.apiProtocol, 'anthropic_messages', 'native Anthropic Messages must remain streaming native protocol')
+assert.equal(h.store.tempSettings.endpointPath, '/v1/messages')
 assert.equal(h.calls.length, 0)
 
 let resolveSave

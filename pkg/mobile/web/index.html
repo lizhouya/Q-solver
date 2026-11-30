@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="color-scheme" content="dark" />
+  <meta name="color-scheme" content="light dark" />
   <title>Q-Solver · 手机同步端</title>
   <style>
     :root {
@@ -12,12 +12,86 @@
       --card: #1e293b;
       --border: #334155;
       --text: #e2e8f0;
+      --text-strong: #f8fafc;
       --muted: #94a3b8;
       --accent: #6366f1;
       --accent-bright: #818cf8;
       --success: #34d399;
       --error: #f87171;
       --thinking: #fbbf24;
+      /* 双语卡片专用变量（与桌面端 design-tokens 对齐） */
+      --bi-card-bg: rgba(15, 23, 42, .62);
+      --bi-card-border: rgba(148, 163, 184, .22);
+      --bi-card-shadow: 0 2px 10px rgba(2, 6, 23, .22);
+      --bi-divider: rgba(148, 163, 184, .32);
+      --bi-en-text: #f8fafc;
+      --bi-zh-bg: rgba(99, 102, 241, .14);
+      --bi-zh-text: #cbd5e1;
+      --bi-badge-en-text: #a5b4fc;
+      --bi-badge-en-bg: rgba(99, 102, 241, .20);
+      --bi-badge-en-border: rgba(129, 140, 248, .42);
+      --bi-badge-zh-text: #38bdf8;
+      --bi-badge-zh-bg: rgba(56, 189, 248, .15);
+      --bi-badge-zh-border: rgba(56, 189, 248, .38);
+      --quote-bg: rgba(99, 102, 241, .10);
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        --bg: #f5f6fb;
+        --bg-soft: #eef0f8;
+        --card: #ffffff;
+        --border: rgba(15, 23, 42, .10);
+        --text: #1e293b;
+        --text-strong: #0f172a;
+        --muted: #64748b;
+        --accent: #4f46e5;
+        --accent-bright: #4338ca;
+        --success: #059669;
+        --error: #dc2626;
+        --thinking: #d97706;
+        --bi-card-bg: #f8f9fc;
+        --bi-card-border: rgba(15, 23, 42, .08);
+        --bi-card-shadow: 0 1px 4px rgba(15, 23, 42, .04);
+        --bi-divider: rgba(15, 23, 42, .14);
+        --bi-en-text: #0f172a;
+        --bi-zh-bg: rgba(79, 70, 229, .07);
+        --bi-zh-text: #475569;
+        --bi-badge-en-text: #4338ca;
+        --bi-badge-en-bg: rgba(79, 70, 229, .08);
+        --bi-badge-en-border: rgba(79, 70, 229, .22);
+        --bi-badge-zh-text: #0891b2;
+        --bi-badge-zh-bg: rgba(8, 145, 178, .08);
+        --bi-badge-zh-border: rgba(8, 145, 178, .22);
+        --quote-bg: rgba(79, 70, 229, .06);
+      }
+    }
+    :root[data-theme="light"] {
+      --bg: #f5f6fb;
+      --bg-soft: #eef0f8;
+      --card: #ffffff;
+      --border: rgba(15, 23, 42, .10);
+      --text: #1e293b;
+      --text-strong: #0f172a;
+      --muted: #64748b;
+      --accent: #4f46e5;
+      --accent-bright: #4338ca;
+      --success: #059669;
+      --error: #dc2626;
+      --thinking: #d97706;
+      --bi-card-bg: #f8f9fc;
+      --bi-card-border: rgba(15, 23, 42, .08);
+      --bi-card-shadow: 0 1px 4px rgba(15, 23, 42, .04);
+      --bi-divider: rgba(15, 23, 42, .14);
+      --bi-en-text: #0f172a;
+      --bi-zh-bg: rgba(79, 70, 229, .07);
+      --bi-zh-text: #475569;
+      --bi-badge-en-text: #4338ca;
+      --bi-badge-en-bg: rgba(79, 70, 229, .08);
+      --bi-badge-en-border: rgba(79, 70, 229, .22);
+      --bi-badge-zh-text: #0891b2;
+      --bi-badge-zh-bg: rgba(8, 145, 178, .08);
+      --bi-badge-zh-border: rgba(8, 145, 178, .22);
+      --quote-bg: rgba(79, 70, 229, .06);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; padding: 0; min-height: 100vh; }
@@ -47,6 +121,13 @@
     h1 { font-size: 16px; margin: 0; font-weight: 700; white-space: nowrap; }
     .subtitle { font-size: 11px; color: var(--muted); white-space: nowrap; }
     .header-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .theme-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      height: 26px; padding: 0 9px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--card); color: var(--muted);
+      font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .theme-btn:hover { color: var(--text-strong); border-color: var(--accent); }
 
     /* ===== Badge（业务状态）===== */
     .badge {
@@ -136,7 +217,7 @@
     .waiting p { margin: 0; color: var(--muted); font-size: 13px; }
 
     /* 答案排版（参考 PC：标题/段落/列表/粗体/代码/表格） */
-    .md { font-size: 15px; color: var(--text); word-break: break-word; }
+    .md { font-size: 15px; color: var(--text); word-break: break-word; container-type: inline-size; container-name: mobile-answer; }
     .md h1, .md h2, .md h3, .md h4 { line-height: 1.3; margin: 1.05em 0 .45em; font-weight: 700; }
     .md h1 { font-size: 1.35em; color: var(--accent-bright); border-bottom: 1px solid var(--border); padding-bottom: .2em; }
     .md h2 { font-size: 1.18em; color: var(--accent-bright); }
@@ -145,7 +226,7 @@
     .md p { margin: .55em 0; }
     .md ul, .md ol { margin: .5em 0; padding-left: 1.4em; }
     .md li { margin: .18em 0; }
-    .md strong { color: #f8fafc; font-weight: 700; }
+    .md strong { color: var(--text-strong); font-weight: 700; }
     .md code {
       background: var(--bg-soft); border: 1px solid var(--border);
       padding: 1px 6px; border-radius: 5px; font-size: 13px; font-family: ui-monospace, "Segoe UI", monospace;
@@ -156,12 +237,86 @@
       font-family: ui-monospace, "Segoe UI", monospace; line-height: 1.5; margin: .6em 0;
     }
     .md pre code { background: none; border: none; padding: 0; font-size: inherit; }
-    .md blockquote { border-left: 3px solid var(--border); margin: .6em 0; padding-left: 12px; color: var(--muted); }
-    .md a { color: #818cf8; }
+    .md blockquote {
+      border-left: 3px solid var(--accent); margin: .65em 0; padding: 9px 13px;
+      background: var(--quote-bg); border-radius: 0 9px 9px 0; color: var(--muted);
+    }
+    .md a { color: var(--accent-bright); }
     .md hr { border: none; border-top: 1px solid var(--border); margin: 1.2em 0; }
+    .md .md-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: .6em 0; }
     .md table { border-collapse: collapse; margin: .6em 0; width: 100%; font-size: 13.5px; }
-    .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
-    .md th { background: var(--bg-soft); font-weight: 700; }
+    .md .md-table-wrap table { margin: 0; min-width: 100%; }
+    .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+    .md th { background: var(--bg-soft); font-weight: 700; white-space: nowrap; }
+
+    /* 双语对照自适应卡片（与本地桌面端视觉 1:1 对齐：左紫边 + EN/中文胶囊 + 虚线分区 + 淡紫中文底） */
+    .md .bilingual-pair {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      margin: 12px 0;
+      border: 1px solid var(--bi-card-border);
+      border-left: 3.5px solid var(--accent);
+      border-radius: 12px;
+      background: var(--bi-card-bg);
+      box-shadow: var(--bi-card-shadow);
+      overflow: hidden;
+    }
+    .md .bilingual-col { padding: 14px 16px; min-width: 0; }
+    .md .bilingual-en { color: var(--bi-en-text); }
+    .md .bilingual-zh {
+      color: var(--bi-zh-text);
+      border-top: 1px dashed var(--bi-divider);
+      background: var(--bi-zh-bg);
+    }
+    .md .bilingual-badge {
+      display: inline-flex; align-items: center;
+      padding: 2px 9px; margin-bottom: 8px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; letter-spacing: .4px; line-height: 1.35;
+      user-select: none;
+    }
+    .md .bilingual-badge-en {
+      color: var(--bi-badge-en-text);
+      background: var(--bi-badge-en-bg);
+      border: 1px solid var(--bi-badge-en-border);
+    }
+    .md .bilingual-badge-zh {
+      color: var(--bi-badge-zh-text);
+      background: var(--bi-badge-zh-bg);
+      border: 1px solid var(--bi-badge-zh-border);
+    }
+    .md .bilingual-text { min-width: 0; }
+    .md .bilingual-en .bilingual-text {
+      font-size: 15.5px; line-height: 1.75;
+      word-break: normal; overflow-wrap: break-word; hyphens: auto;
+    }
+    .md .bilingual-zh .bilingual-text { font-size: 14px; line-height: 1.7; }
+    @media (min-width: 680px) {
+      .md .bilingual-pair:not(.bilingual-single) {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      }
+      .md .bilingual-pair:not(.bilingual-single) .bilingual-zh {
+        border-top: none;
+        border-left: 1px dashed var(--bi-divider);
+      }
+    }
+    @container mobile-answer (min-width: 540px) {
+      .md .bilingual-pair:not(.bilingual-single) {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      }
+      .md .bilingual-pair:not(.bilingual-single) .bilingual-zh {
+        border-top: none;
+        border-left: 1px dashed var(--bi-divider);
+      }
+    }
+    @container mobile-answer (max-width: 539px) {
+      .md .bilingual-pair:not(.bilingual-single) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .md .bilingual-pair:not(.bilingual-single) .bilingual-zh {
+        border-left: none;
+        border-top: 1px dashed var(--bi-divider);
+      }
+    }
 
     /* 答案/解析 语义强调（仅视觉，不推断选项值） */
     .md .tag-answer { color: #34d399; font-weight: 800; }
@@ -248,13 +403,22 @@
     .footer { text-align: center; font-size: 10px; color: var(--muted); opacity: .6; padding: 10px 0 2px; }
 
     /* ===== 响应式断点 =====
-       Phone <768：单栏 Answer-first，History 用顶部横向 strip
-       Portrait 768–899：单列 Answer + 紧凑 strip（不强制双栏）
-       Landscape ≥900：双栏（侧栏 History + 主 Answer）*/
+       Phone <600：紧凑边距、双语上下对照卡片与大字号英文主读区
+       Portrait/Tablet 600–899：单列 Answer + 顶部紧凑 strip
+       Landscape ≥900：双栏（侧栏 History + 主 Answer），宽区双语左右对照 */
     @media (max-width: 899px) {
       .history-panel { display: none; }
       .history-strip { display: block; }
       header { flex-wrap: wrap; }
+    }
+    @media (max-width: 599px) {
+      body { padding: env(safe-area-inset-top) 10px calc(env(safe-area-inset-bottom) + 24px); }
+      .card { padding: 14px 12px; border-radius: 12px; }
+      .md { font-size: 14.5px; line-height: 1.66; }
+      .md .bilingual-col { padding: 10px 11px; }
+      .md .bilingual-en .bilingual-text { font-size: 15.5px; line-height: 1.7; }
+      .md .bilingual-zh .bilingual-text { font-size: 13.5px; line-height: 1.6; }
+      .md th, .md td { padding: 5px 8px; font-size: 12.5px; }
     }
   </style>
 </head>
@@ -268,6 +432,7 @@
       </div>
     </div>
     <div class="header-right">
+      <button type="button" id="theme-toggle" class="theme-btn" title="切换浅色 / 深色显示">浅/深</button>
       <span id="status-badge" class="badge"><span class="dot"></span>未连接</span>
     </div>
   </header>
@@ -369,6 +534,23 @@
     // =====================================================================
     // DOM 引用
     // =====================================================================
+    var themeToggle = document.getElementById('theme-toggle');
+    var currentTheme = '';
+    if (themeToggle) {
+      themeToggle.addEventListener('click', function () {
+        var rootEl = document.documentElement;
+        if (!currentTheme) {
+          var prefersLight = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+          currentTheme = prefersLight ? 'dark' : 'light';
+        } else {
+          currentTheme = currentTheme === 'light' ? 'dark' : 'light';
+        }
+        if (rootEl && typeof rootEl.setAttribute === 'function') {
+          rootEl.setAttribute('data-theme', currentTheme);
+        }
+        themeToggle.textContent = currentTheme === 'light' ? '深色' : '浅色';
+      });
+    }
     var statusBadge = document.getElementById('status-badge');
     var connLine = document.getElementById('conn-line');
     var modelLabel = document.getElementById('model-label');
@@ -495,9 +677,37 @@
     function isTableLine(line) {
       return /^\s*\|?[\s:|-]*\s*$/.test(line) && /-/.test(line.replace(':|-', '')) && line.includes('-');
     }
+    function matchBilingualLine(line) {
+      var trimmed = String(line || '').trim();
+      if (!trimmed) return null;
+      // 容忍偶发列表项或引用符号前缀（如 "- **EN:** ..." 或 "> **EN:** ..."）
+      trimmed = trimmed.replace(/^(?:>\s*)+/, '').replace(/^[-*+•]\s+/, '').trim();
+      if (!trimmed) return null;
+      var enMatch = trimmed.match(/^(?:\*\*\s*(?:EN|English|英文(?:回答|参考)?)\s*[:：]\s*\*\*|\*\*\s*(?:EN|English|英文(?:回答|参考)?)\s*\*\*\s*[:：]|(?:EN|English|英文(?:回答|参考)?)\s*[:：])\s*(.*)$/i);
+      if (enMatch && enMatch[1].trim()) return { lang: 'en', text: enMatch[1].trim() };
+      var zhMatch = trimmed.match(/^(?:\*\*\s*(?:ZH|CN|Chinese|中文(?:翻译|参考|解析)?|译文)\s*[:：]\s*\*\*|\*\*\s*(?:ZH|CN|Chinese|中文(?:翻译|参考|解析)?|译文)\s*\*\*\s*[:：]|(?:ZH|CN|Chinese|中文(?:翻译|参考|解析)?|译文)\s*[:：])\s*(.*)$/i);
+      if (zhMatch && zhMatch[1].trim()) return { lang: 'zh', text: zhMatch[1].trim() };
+      return null;
+    }
+    function renderBilingualColumn(lang, text) {
+      var isEn = lang === 'en';
+      var colClass = isEn ? 'bilingual-en' : 'bilingual-zh';
+      var langAttr = isEn ? 'en' : 'zh-CN';
+      var badgeClass = isEn ? 'bilingual-badge-en' : 'bilingual-badge-zh';
+      var badgeText = isEn ? 'EN' : '中文';
+      return '<div class="bilingual-col ' + colClass + '" lang="' + langAttr + '"><span class="bilingual-badge ' + badgeClass + '">' + badgeText + '</span><div class="bilingual-text">' + toInline(escapeHtml(text)) + '</div></div>';
+    }
+    function renderBilingualBlock(first, second) {
+      if (first && second && first.lang !== second.lang) {
+        var enItem = first.lang === 'en' ? first : second;
+        var zhItem = first.lang === 'zh' ? first : second;
+        return '<div class="bilingual-pair" data-bilingual="pair">' + renderBilingualColumn('en', enItem.text) + renderBilingualColumn('zh', zhItem.text) + '</div>';
+      }
+      return '<div class="bilingual-pair bilingual-single" data-bilingual="single" data-lang="' + first.lang + '">' + renderBilingualColumn(first.lang, first.text) + '</div>';
+    }
     function renderMarkdown(md) {
       if (!md) return '';
-      var lines = md.split('\n');
+      var lines = String(md).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
       var out = [];
       var i = 0;
       while (i < lines.length) {
@@ -521,7 +731,7 @@
             rows.push(lines[i].replace(/^\s*\||\|\s*$/g, '').split('|').map(function (s) { return s.trim(); }));
             i++;
           }
-          var html = '<table><thead><tr>';
+          var html = '<div class="md-table-wrap"><table><thead><tr>';
           headerParts.forEach(function (h) { html += '<th>' + toInline(escapeHtml(h)) + '</th>'; });
           html += '</tr></thead><tbody>';
           rows.forEach(function (r) {
@@ -529,7 +739,7 @@
             r.forEach(function (c) { html += '<td>' + toInline(escapeHtml(c)) + '</td>'; });
             html += '</tr>';
           });
-          html += '</tbody></table>';
+          html += '</tbody></table></div>';
           out.push(html);
           continue;
         }
@@ -541,17 +751,39 @@
           i++;
           continue;
         }
-        // 引用
-        if (/^>\s?/.test(line)) {
-          var quote = line.replace(/^>\s?/, '');
-          out.push('<blockquote>' + toInline(escapeHtml(quote)) + '</blockquote>');
+        // 分隔线
+        if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+        // 空行
+        if (line.trim() === '') { i++; continue; }
+        // 双语对照卡片（优先于引用与无序列表，兼容 "- **EN:**"、多空行分隔及 CRLF）
+        var bilingual = matchBilingualLine(line);
+        if (bilingual) {
+          var nextIdx = i + 1;
+          while (nextIdx < lines.length && lines[nextIdx].trim() === '') nextIdx++;
+          var pairCandidate = nextIdx < lines.length ? matchBilingualLine(lines[nextIdx]) : null;
+          if (pairCandidate && pairCandidate.lang !== bilingual.lang) {
+            out.push(renderBilingualBlock(bilingual, pairCandidate));
+            i = nextIdx + 1;
+            continue;
+          }
+          out.push(renderBilingualBlock(bilingual, null));
           i++;
+          continue;
+        }
+        // 引用（连续引用行合并为一个卡片式 blockquote）
+        if (/^>\s?/.test(line)) {
+          var quoteLines = [];
+          while (i < lines.length && /^>\s?/.test(lines[i]) && !matchBilingualLine(lines[i])) {
+            quoteLines.push(toInline(escapeHtml(lines[i].replace(/^>\s?/, ''))));
+            i++;
+          }
+          out.push('<blockquote>' + quoteLines.join('<br>') + '</blockquote>');
           continue;
         }
         // 无序列表
         if (/^\s*[-*+]\s+/.test(line)) {
           var items = [];
-          while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !matchBilingualLine(lines[i])) {
             items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
             i++;
           }
@@ -568,10 +800,6 @@
           out.push('<ol>' + oitems.map(function (x) { return '<li>' + toInline(escapeHtml(x)) + '</li>'; }).join('') + '</ol>');
           continue;
         }
-        // 分隔线
-        if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
-        // 空行
-        if (line.trim() === '') { i++; continue; }
         // 普通段落
         out.push('<p>' + toInline(paragraphWithLabel(line)) + '</p>');
         i++;

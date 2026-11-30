@@ -672,3 +672,32 @@ func TestSolveLogsOnlySafeMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestSolveQuestionTypeContextPrecedesImagesAndStaysOutOfSystem(t *testing.T) {
+	qt := answersummary.QuestionTypeContext{
+		TypeName: "英语口语哨兵题型-045",
+		Guidance: "大学英语四六级左右自然表达，双语分段对照。",
+	}
+	formatted := answersummary.FormatQuestionTypeContext(qt)
+	if formatted == "" {
+		t.Fatal("测试题型上下文不应为空")
+	}
+
+	fp := &fakeProvider{reply: "answer"}
+	s := NewSolver(fp)
+	if !s.Solve(context.Background(), Request{
+		Config:              config.Config{APIKey: "k", KeepContext: false},
+		Screenshots:         []string{"shot-1"},
+		QuestionTypeContext: qt,
+	}, Callbacks{}) {
+		t.Fatal("带分段题型上下文 Solve 应成功")
+	}
+	if len(fp.received) != 1 {
+		t.Fatalf("应仅调用 Provider 一次，实际 %d", len(fp.received))
+	}
+	messages := fp.received[0]
+	if strings.Contains(messages[0].Content, formatted) || strings.Contains(messages[0].Content, qt.TypeName) {
+		t.Fatal("动态分段题型上下文不得进入 system")
+	}
+	requireMultipartParts(t, messages[len(messages)-1], formatted, []string{"shot-1"})
+}

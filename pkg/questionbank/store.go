@@ -392,6 +392,7 @@ func (s *Store) RestartRecord(recordID, model, scene string, keepContext bool) e
 	record.KeepContext = &keep
 	record.Answer = ""
 	record.AnswerItems = nil
+	record.QuestionType = nil
 	record.Questions = nil
 	record.OrganizeError = ""
 	record.OrganizeFailure = nil
@@ -448,9 +449,16 @@ func (s *Store) Finish(id, answer, status string) error {
 	}
 	if status == Completed {
 		r.Answer = answer
+		if qt, ok := answersummary.ParseQuestionTypeContext(answer); ok {
+			r.QuestionType = &qt
+		} else {
+			r.QuestionType = nil
+		}
 		if answer == "" {
 			status = Empty
 		}
+	} else {
+		r.QuestionType = nil
 	}
 	r.Status = status
 	s.dirty = true

@@ -329,3 +329,139 @@ func TestKeepContextSwitchDuringSolveDoesNotResurrectRefs(t *testing.T) {
 		t.Fatal("old refs persisted")
 	}
 }
+
+type scriptedSequenceProvider struct {
+	replies  []string
+	received [][]llm.Message
+}
+
+func (p *scriptedSequenceProvider) GenerateContentStream(_ context.Context, messages []llm.Message, _ llm.StreamCallback) (llm.Message, error) {
+	cp := make([]llm.Message, len(messages))
+	copy(cp, messages)
+	p.received = append(p.received, cp)
+	idx := len(p.received) - 1
+	reply := ""
+	if idx < len(p.replies) {
+		reply = p.replies[idx]
+	}
+	return llm.NewAssistantMessage(reply), nil
+}
+func (p *scriptedSequenceProvider) GenerateContent(context.Context, string, []llm.Message) (llm.Message, error) {
+	return llm.Message{}, nil
+}
+func (p *scriptedSequenceProvider) GetModels(context.Context) ([]string, error) { return nil, nil }
+func (p *scriptedSequenceProvider) TestChat(context.Context) error              { return nil }
+
+func lastUserText(messages []llm.Message) string {
+	last := messages[len(messages)-1]
+	var parts []string
+	for _, part := range last.Parts {
+		if part.Type == llm.ContentText {
+			parts = append(parts, part.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func TestSolveSegmentQuestionTypeMemorySupersedesAndIsolatesAcrossSegments(t *testing.T) {
+	a, store, image := archiveApp(t)
+	a.configManager = configuredSolveManager(t)
+	provider := &scriptedSequenceProvider{
+		replies: []string{
+			// Seg A, Round 1: pure question-type instruction screenshot
+			"> **当前分段题型**：英语口语问答\n> **作答要求**：四六级自然口语，中英双语分段输出。\n\n已记住本分段当前题型。",
+			// Seg A, Round 2: concrete speaking question (no new type header)
+			"**EN:** I prefer focusing without music.\n**ZH:** 我更喜欢不听音乐专心学习。\n\n## 最终答案汇总\n| 题号 | 题型 | 可填写答案 |\n|---|---|---|\n| 1 | 简答 | I prefer focusing without music. |",
+			// Seg A, Round 3: new question-type screenshot supersedes old type
+			"> **当前分段题型**：不定项选择题\n> **作答要求**：逐项判断，可能有多个正确选项。\n\n已切换本分段题型。",
+			// Seg A, Round 4: follow-up under new type
+			"逐项分析完成。\n\n## 最终答案汇总\n| 题号 | 题型 | 可填写答案 |\n|---|---|---|\n| 2 | 多选 | AC |",
+			// Seg B, Round 1 (after SplitQuestionBankSegment): must NOT inherit Seg A type
+			"普通中文题目。\n\n## 最终答案汇总\n| 题号 | 题型 | 可填写答案 |\n|---|---|---|\n| 1 | 单选 | B |",
+			// Seg A resumed via ContinueQuestionBankSession: restores Seg A's latest type ("不定项选择题")
+			"继续分段 A 作答。\n\n## 最终答案汇总\n| 题号 | 题型 | 可填写答案 |\n|---|---|---|\n| 3 | 多选 | BD |",
+		},
+	}
+	a.solver = solution.NewSolver(provider)
+	cfg := a.configManager.Get()
+	run := func(taskID int64) {
+		t.Helper()
+		req := solveRunRequest{screenshots: []string{image}, mode: SolveModeNormal, normalDomainID: cfg.DomainId, keepContext: false}
+		if !a.solveInternal(context.Background(), taskID, req, 0, a.conversationEpoch) {
+			t.Fatalf("round %d solve failed", taskID)
+		}
+	}
+
+	// Round 1 (Seg A): no prior question type
+	run(1)
+	if text := lastUserText(provider.received[0]); strings.Contains(text, "【当前分段题型上下文】") {
+		t.Fatalf("首轮不应携带旧题型上下文: %q", text)
+	}
+
+	// Round 2 (Seg A): inherits "英语口语问答" even with KeepContext=false
+	run(2)
+	if text := lastUserText(provider.received[1]); !strings.Contains(text, "当前题型：英语口语问答") {
+		t.Fatalf("第 2 轮应注入分段题型英语口语问答，实际: %q", text)
+	}
+	if strings.Contains(provider.received[1][0].Content, "当前题型：英语口语问答") || strings.Contains(provider.received[1][0].Content, "四六级自然口语，中英双语分段输出。") {
+		t.Fatal("分段题型上下文不得写入 system prompt")
+	}
+
+	// Round 3 (Seg A): still receives "英语口语问答" before switching to "不定项选择题"
+	run(3)
+	if text := lastUserText(provider.received[2]); !strings.Contains(text, "当前题型：英语口语问答") {
+		t.Fatalf("第 3 轮请求前应仍携带旧题型英语口语问答，实际: %q", text)
+	}
+
+	// Round 4 (Seg A): superseded by "不定项选择题"
+	run(4)
+	if text := lastUserText(provider.received[3]); !strings.Contains(text, "当前题型：不定项选择题") || strings.Contains(text, "英语口语问答") {
+		t.Fatalf("第 4 轮应已切换为不定项选择题且不再携带旧题型，实际: %q", text)
+	}
+
+	segA, _ := store.Snapshot()
+	if segA == nil {
+		t.Fatal("Segment A 应存在")
+	}
+
+	// End Segment A -> Segment B must start clean with zero question-type leakage
+	if err := a.SplitQuestionBankSegment(); err != nil {
+		t.Fatalf("SplitQuestionBankSegment failed: %v", err)
+	}
+	run(5)
+	if text := lastUserText(provider.received[4]); strings.Contains(text, "【当前分段题型上下文】") || strings.Contains(text, "不定项选择题") {
+		t.Fatalf("结束分段后的新分段 B 不得继承分段 A 的题型上下文，实际: %q", text)
+	}
+
+	// Continue Segment A -> restores Segment A's latest type ("不定项选择题")
+	if _, err := a.ContinueQuestionBankSession(segA.ID); err != nil {
+		t.Fatalf("ContinueQuestionBankSession failed: %v", err)
+	}
+	run(6)
+	if text := lastUserText(provider.received[5]); !strings.Contains(text, "当前题型：不定项选择题") {
+		t.Fatalf("续接回分段 A 后应恢复不定项选择题，实际: %q", text)
+	}
+}
+
+func TestSolveWithoutQuestionBankRemembersFallbackQuestionTypeWithinEpoch(t *testing.T) {
+	manager := configuredSolveManager(t)
+	provider := &scriptedSequenceProvider{
+		replies: []string{
+			"> **当前分段题型**：英语口语问答\n> **作答要求**：四六级自然双语。\n\n已记住。",
+			"**EN:** Quiet rooms help me focus.\n**ZH:** 安静的房间帮我集中注意力。",
+		},
+	}
+	a := &App{configManager: manager, solver: solution.NewSolver(provider)}
+	cfg := manager.Get()
+	req := solveRunRequest{screenshots: []string{"synthetic-image"}, mode: SolveModeNormal, normalDomainID: cfg.DomainId, keepContext: false}
+
+	if !a.solveInternal(context.Background(), 1, req, 0, a.conversationEpoch) {
+		t.Fatal("无题库第 1 轮应成功")
+	}
+	if !a.solveInternal(context.Background(), 2, req, 0, a.conversationEpoch) {
+		t.Fatal("无题库第 2 轮应成功")
+	}
+	if text := lastUserText(provider.received[1]); !strings.Contains(text, "当前题型：英语口语问答") {
+		t.Fatalf("无题库降级模式下同 epoch 第 2 轮应继承题型，实际: %q", text)
+	}
+}

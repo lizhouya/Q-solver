@@ -1,54 +1,89 @@
 <template>
   <div class="provider-page">
     <section class="form-card">
-      <div class="form-item">
-        <label class="field-label"><span>API 模式</span><span class="field-meta">Protocol</span></label>
-        <select class="control" :value="apiProtocol" @change="changeProtocol($event.target.value)">
-          <option value="openai_chat">OpenAI 兼容 Chat Completions</option>
-          <option value="custom_json">自定义请求模板</option>
-        </select>
-        <p class="field-hint">兼容模式支持流式输出；模板模式等待完整 JSON 响应后显示答案。</p>
+      <!-- 顶部已选供应商横幅（对标 CC-Switch） -->
+      <div class="selected-vendor-banner">
+        <div class="selected-vendor-left">
+          <span class="vendor-avatar" :style="{ background: currentVendor.color }">{{ currentVendor.shortCode }}</span>
+          <div class="selected-vendor-copy">
+            <strong>{{ currentVendor.label }}</strong>
+            <span>{{ currentVendor.domain }}</span>
+          </div>
+        </div>
+        <button type="button" class="btn-change-vendor" @click="emit('change-vendor')">更换</button>
+      </div>
+
+      <div class="two-col-row">
+        <div class="form-item">
+          <label class="field-label" for="connection-profile-name"><span>名称 *</span></label>
+          <input
+            id="connection-profile-name"
+            class="control"
+            type="text"
+            maxlength="64"
+            autocomplete="off"
+            :value="profileName"
+            :placeholder="automaticNamePreview"
+            @input="emit('update:profileName', $event.target.value)"
+          />
+        </div>
+
+        <div class="form-item">
+          <label class="field-label" for="connection-protocol"><span>接口格式</span><span class="field-meta">Protocol</span></label>
+          <select id="connection-protocol" class="control" :value="apiProtocol" @change="changeProtocol($event.target.value)">
+            <option value="openai_chat">OpenAI 兼容 Chat Completions（流式）</option>
+            <option value="anthropic_messages">Anthropic Claude Messages（原生流式）</option>
+            <option value="openai_responses">OpenAI Responses API（原生流式）</option>
+            <option value="custom_json">自定义请求模板（非流式 JSON）</option>
+          </select>
+        </div>
       </div>
 
       <div class="form-item">
-        <label class="field-label" for="connection-url"><span>请求地址</span></label>
-        <input id="connection-url" class="control mono" type="text" :value="baseURL" @input="emit('update:baseURL', $event.target.value)" placeholder="https://api.example.com/v1" />
-        <p class="field-hint">兼容模式填写 API root 或完整 /chat/completions 地址；模板模式填写完整推理 URL。</p>
+        <label class="field-label" for="connection-key"><span>API Key</span><span class="field-meta">本地无鉴权可留空</span></label>
+        <input
+          id="connection-key"
+          class="control"
+          type="password"
+          autocomplete="off"
+          :value="apiKey"
+          @input="emit('update:apiKey', $event.target.value)"
+          placeholder="只需要填这里，粘贴你的 API Key"
+        />
       </div>
 
       <div class="form-item">
-        <label class="field-label" for="connection-key"><span>API Key（可选）</span></label>
-        <input id="connection-key" class="control" type="password" autocomplete="off" :value="apiKey" @input="emit('update:apiKey', $event.target.value)" placeholder="本地无鉴权接口可留空" />
+        <label class="field-label" for="connection-url"><span>Base URL（请求地址）</span></label>
+        <input
+          id="connection-url"
+          class="control mono"
+          type="text"
+          :value="baseURL"
+          @input="emit('update:baseURL', $event.target.value)"
+          :placeholder="urlPlaceholder"
+        />
+        <p class="field-hint">{{ protocolHint }}</p>
       </div>
 
       <details class="advanced-card">
-        <summary>高级设置</summary>
-        <div v-if="apiProtocol === 'openai_chat'" class="advanced-content">
-      <div class="form-item">
-        <label class="field-label"><span>快捷预设</span><span class="field-meta">Preset</span></label>
-        <select class="control" @change="selectPreset($event.target.value)">
-          <option value="">选择后仅填充草稿，不会自动联网</option>
-          <option v-for="preset in connectionPresets" :key="preset.id" :value="preset.id">{{ preset.label }}</option>
-        </select>
-        <p class="field-hint">CCR 本地网关只是 OpenAI Chat 兼容预设，不再是独立连接模式。</p>
-      </div>
+        <summary>高级设置（Endpoint / 响应格式 / 请求模板 / 额外 Headers）</summary>
+        <div v-if="apiProtocol !== 'custom_json'" class="advanced-content">
+          <div class="form-item">
+            <label class="field-label"><span>Endpoint Path</span><span class="field-meta">Inference</span></label>
+            <input class="control mono" type="text" :value="endpointPath" @input="emit('update:endpointPath', $event.target.value)" :placeholder="defaultEndpoint" />
+            <p class="field-hint">只接受以 / 开头的相对路径；模型目录读取标准 /models 接口。</p>
+          </div>
 
-      <div class="form-item">
-        <label class="field-label"><span>Endpoint Path</span><span class="field-meta">Inference</span></label>
-        <input class="control mono" type="text" :value="endpointPath" @input="emit('update:endpointPath', $event.target.value)" :placeholder="defaultEndpoint" />
-        <p class="field-hint">只接受以 / 开头的相对路径；模型目录仍使用标准 /models。</p>
-      </div>
-
-      <div v-if="apiProtocol === 'openai_chat'" class="form-item">
-        <label class="field-label"><span>Response Format</span><span class="field-meta">Chat only</span></label>
-        <select class="control" :value="responseFormat" @change="emit('update:responseFormat', $event.target.value)">
-          <option value="text">text</option>
-          <option value="json_object">json_object</option>
-        </select>
-        <p class="field-hint">json_object 会要求兼容端返回 JSON；其他协议固定使用 text。</p>
-      </div>
-
+          <div v-if="apiProtocol === 'openai_chat'" class="form-item">
+            <label class="field-label"><span>Response Format</span><span class="field-meta">Chat only</span></label>
+            <select class="control" :value="responseFormat" @change="emit('update:responseFormat', $event.target.value)">
+              <option value="text">text</option>
+              <option value="json_object">json_object</option>
+            </select>
+            <p class="field-hint">json_object 会要求兼容端返回 JSON；其他协议固定使用 text。</p>
+          </div>
         </div>
+
         <div v-if="apiProtocol === 'custom_json'" class="form-item advanced-content">
           <label class="field-label" for="requestTemplate">请求模板 JSON</label>
           <textarea id="requestTemplate" class="control mono" :value="requestTemplate" @input="emit('update:requestTemplate', $event.target.value)" spellcheck="false" rows="7"></textarea>
@@ -58,7 +93,7 @@
           <input id="authHeader" class="control mono" :value="authHeader" @input="emit('update:authHeader', $event.target.value)" />
           <label class="field-label" for="authPrefix">鉴权前缀（保留末尾空格；x-api-key 通常留空）</label>
           <input id="authPrefix" class="control mono" :value="authPrefix" @input="emit('update:authPrefix', $event.target.value)" />
-          <p class="field-hint" v-pre>占位符必须独立作为 JSON 值：{{model}}、{{openai_messages}}、{{responses_input}}、{{anthropic_messages}}、{{anthropic_system}}、{{system_prompt}}、{{user_text}}、{{images_data_urls}}、{{images_base64}}。不执行脚本；默认响应路径 /choices/0/message/content，非标准服务须按其文档修改。密钥仅进入鉴权 Header。</p>
+          <p class="field-hint" v-pre>占位符必须独立作为 JSON 值：{{model}}、{{openai_messages}}、{{responses_input}}、{{anthropic_messages}}、{{anthropic_system}}、{{system_prompt}}、{{user_text}}、{{images_data_urls}}、{{images_base64}}。密钥仅进入鉴权 Header。</p>
         </div>
 
         <div class="form-item advanced-content">
@@ -73,8 +108,12 @@
 
 <script setup>
 import { computed } from 'vue'
+import { findApiProvider, inferApiProviderID, API_PROVIDERS } from '../utils/api-providers'
 
 const props = defineProps({
+  providerId: { type: String, default: 'openai_compatible' },
+  profileName: { type: String, default: '' },
+  automaticNamePreview: { type: String, default: '未命名 API' },
   apiKey: { type: String, default: '' },
   baseURL: { type: String, default: '' },
   apiProtocol: { type: String, default: 'openai_chat' },
@@ -89,27 +128,41 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
+  'change-vendor',
+  'select-preset',
+  'update:profileName',
   'update:apiKey', 'update:baseURL', 'update:apiProtocol', 'update:endpointPath',
-  'update:responseFormat', 'update:extraHeadersText', 'select-preset',
+  'update:responseFormat', 'update:extraHeadersText',
   'update:requestTemplate', 'update:responseJSONPointer', 'update:authHeader', 'update:authPrefix',
 ])
 
-const connectionPresets = [
-  { id: 'openai', label: 'OpenAI 官方', baseURL: 'https://api.openai.com/v1', apiProtocol: 'openai_chat', endpointPath: '/chat/completions', responseFormat: 'text' },
-  { id: 'ccr', label: 'CCR 本地网关', baseURL: 'http://127.0.0.1:3456/v1', apiProtocol: 'openai_chat', endpointPath: '/chat/completions', responseFormat: 'text' },
-]
+const currentVendor = computed(() => {
+  const id = inferApiProviderID({
+    providerId: props.providerId,
+    baseURL: props.baseURL,
+    apiProtocol: props.apiProtocol,
+  })
+  return findApiProvider(id) || API_PROVIDERS[0]
+})
 
 const defaultEndpoint = computed(() => {
   if (props.apiProtocol === 'openai_responses') return '/responses'
   if (props.apiProtocol === 'anthropic_messages') return '/v1/messages'
   return '/chat/completions'
 })
-const isReady = computed(() => Boolean(props.baseURL.trim()))
 
-function selectPreset(id) {
-  const preset = connectionPresets.find(item => item.id === id)
-  if (preset) emit('select-preset', { ...preset })
-}
+const urlPlaceholder = computed(() => {
+  if (props.apiProtocol === 'anthropic_messages') return 'https://api.anthropic.com'
+  if (props.apiProtocol === 'custom_json') return 'https://api.example.com/v1/generate'
+  return 'https://api.example.com/v1'
+})
+
+const protocolHint = computed(() => {
+  if (props.apiProtocol === 'anthropic_messages') return '原生 Claude Messages 流式协议，支持直连官方或兼容中转。'
+  if (props.apiProtocol === 'openai_responses') return '原生 OpenAI Responses 流式协议，适合支持 /responses 的接口。'
+  if (props.apiProtocol === 'custom_json') return '模板模式填写完整推理 URL，等待完整 JSON 响应后按 JSON Pointer 提取正文。'
+  return '已按所选厂商预填默认地址，如使用中转站可直接修改。'
+})
 
 function changeProtocol(value) {
   emit('update:apiProtocol', value)
@@ -120,27 +173,180 @@ function changeProtocol(value) {
       emit('update:authHeader', 'Authorization')
       emit('update:authPrefix', 'Bearer ')
     }
+    return
   }
+  if (value === 'anthropic_messages') emit('update:endpointPath', '/v1/messages')
+  else if (value === 'openai_responses') emit('update:endpointPath', '/responses')
+  else emit('update:endpointPath', '/chat/completions')
 }
 </script>
 
 <style scoped>
-.provider-page { min-width: 0; display: grid; gap: var(--sp-4); }
-.eyebrow { color: var(--accent); font: var(--weight-bold) var(--text-xs)/1 var(--font-mono); letter-spacing: .08em; }
-h3 { margin: var(--sp-2) 0; color: var(--text-primary); font-size: var(--text-xl); }
-.ready-badge { flex: none; padding: 5px 9px; border: 1px solid var(--warning-border); border-radius: var(--radius-full); background: var(--warning-bg); color: var(--color-warning); font-size: var(--text-xs); }
-.ready-badge.ready { border-color: var(--success-border); background: var(--success-bg); color: var(--color-success); }
-.form-card { min-width: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); display: grid; gap: var(--sp-4); padding: var(--sp-4); }
-.form-item { min-width: 0; display: grid; gap: var(--sp-2); }
-.field-label { display: flex; justify-content: space-between; gap: var(--sp-3); color: var(--text-secondary); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
-.field-meta { color: var(--text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--weight-normal); }
-.control { min-width: 0; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 var(--sp-3); border: 1px solid var(--border-default); border-radius: var(--radius-md); outline: none; background: var(--surface-input); color: var(--text-primary); font-size: var(--text-sm); }
-.control:focus { border-color: var(--accent); box-shadow: var(--shadow-glow); }
-.mono { font-family: var(--font-mono); }
-.field-hint { margin: 0; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; overflow-wrap: anywhere; }
-.advanced-card { min-width: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card); }
-.advanced-card summary { padding: var(--sp-3); color: var(--text-secondary); font-size: var(--text-sm); font-weight: var(--weight-semibold); cursor: pointer; }
-.advanced-content { display: grid; gap: var(--sp-3); min-width: 0; padding: 0 var(--sp-3) var(--sp-3); }
-.headers-editor { min-height: 112px; padding-block: var(--sp-3); resize: vertical; line-height: 1.5; }
-textarea.control { padding-block: var(--sp-3); resize: vertical; }
+.provider-page {
+  min-width: 0;
+}
+
+.form-card {
+  min-width: 0;
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.selected-vendor-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.selected-vendor-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vendor-avatar {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.selected-vendor-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.selected-vendor-copy strong {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.selected-vendor-copy span {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-change-vendor {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-change-vendor:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.form-item {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.two-col-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+@media (max-width: 520px) {
+  .two-col-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.field-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.control {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  box-sizing: border-box;
+}
+
+.control.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.headers-editor {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.advanced-card {
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.advanced-card summary {
+  padding: 9px 12px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.advanced-content {
+  padding: 0 12px 12px;
+  display: grid;
+  gap: var(--sp-3);
+}
 </style>

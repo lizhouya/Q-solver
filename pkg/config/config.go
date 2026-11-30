@@ -10,6 +10,7 @@ import (
 type ConnectionProfile struct {
 	ID                  string            `json:"id"`
 	Name                string            `json:"name"`
+	ProviderID          string            `json:"providerId,omitempty"`
 	APIKey              string            `json:"apiKey,omitempty"`
 	BaseURL             string            `json:"baseURL"`
 	APIProtocol         string            `json:"apiProtocol"`
@@ -21,23 +22,32 @@ type ConnectionProfile struct {
 	AuthHeader          string            `json:"authHeader,omitempty"`
 	AuthPrefix          string            `json:"authPrefix,omitempty"`
 	Model               string            `json:"model,omitempty"`
+	ImportedModels      []string          `json:"importedModels,omitempty"`
 }
 
 type Config struct {
-	APIKey                    string                         `json:"apiKey,omitempty"`
-	BaseURL                   string                         `json:"baseURL,omitempty"`
-	ConnectionMode            string                         `json:"connectionMode,omitempty"`
-	APIProtocol               string                         `json:"apiProtocol,omitempty"`
-	EndpointPath              string                         `json:"endpointPath,omitempty"`
-	ExtraHeaders              map[string]string              `json:"extraHeaders,omitempty"`
-	ResponseFormat            string                         `json:"responseFormat,omitempty"`
-	RequestTemplate           string                         `json:"requestTemplate,omitempty"`
-	ResponseJSONPointer       string                         `json:"responseJSONPointer,omitempty"`
-	AuthHeader                string                         `json:"authHeader,omitempty"`
-	AuthPrefix                string                         `json:"authPrefix,omitempty"`
-	Model                     string                         `json:"model,omitempty"`
-	ActiveConnectionProfileID string                         `json:"activeConnectionProfileId,omitempty"`
-	ConnectionProfiles        []ConnectionProfile            `json:"connectionProfiles,omitempty"`
+	APIKey                       string                         `json:"apiKey,omitempty"`
+	BaseURL                      string                         `json:"baseURL,omitempty"`
+	ConnectionMode               string                         `json:"connectionMode,omitempty"`
+	APIProtocol                  string                         `json:"apiProtocol,omitempty"`
+	EndpointPath                 string                         `json:"endpointPath,omitempty"`
+	ExtraHeaders                 map[string]string              `json:"extraHeaders,omitempty"`
+	ResponseFormat               string                         `json:"responseFormat,omitempty"`
+	RequestTemplate              string                         `json:"requestTemplate,omitempty"`
+	ResponseJSONPointer          string                         `json:"responseJSONPointer,omitempty"`
+	AuthHeader                   string                         `json:"authHeader,omitempty"`
+	AuthPrefix                   string                         `json:"authPrefix,omitempty"`
+	Model                        string                         `json:"model,omitempty"`
+	ActiveConnectionProfileID    string                         `json:"activeConnectionProfileId,omitempty"`
+	ConnectionProfiles           []ConnectionProfile            `json:"connectionProfiles,omitempty"`
+	RoutingStrategy              string                         `json:"routingStrategy,omitempty"`
+	PrimaryModel                 string                         `json:"primaryModel,omitempty"`
+	SecondaryConnectionProfileID string                         `json:"secondaryConnectionProfileId,omitempty"`
+	SecondaryModel               string                         `json:"secondaryModel,omitempty"`
+	FallbackConnectionProfileID  string                         `json:"fallbackConnectionProfileId,omitempty"`
+	FallbackModel                string                         `json:"fallbackModel,omitempty"`
+	HedgeDelayMs                 int                            `json:"hedgeDelayMs,omitempty"`
+	FirstTokenTimeoutMs          int                            `json:"firstTokenTimeoutMs,omitempty"`
 	Prompt                    string                         `json:"prompt,omitempty"`
 	DomainId                  string                         `json:"domainId,omitempty"` // 行业/岗位选择ID
 	Opacity                   float64                        `json:"opacity,omitempty"`
@@ -79,8 +89,13 @@ func NewDefaultConfig() Config {
 		ResponseJSONPointer: "",
 		AuthHeader:          "",
 		AuthPrefix:          "",
-		Model:               DefaultModel,
-		ConnectionProfiles:  []ConnectionProfile{},
+		Model:                        DefaultModel,
+		ConnectionProfiles:           []ConnectionProfile{},
+		RoutingStrategy:              RoutingStrategySingle,
+		SecondaryConnectionProfileID: "",
+		FallbackConnectionProfileID:  "",
+		HedgeDelayMs:                 DefaultHedgeDelayMs,
+		FirstTokenTimeoutMs:          DefaultFirstTokenTimeoutMs,
 		ResumePath:          "",
 		Prompt:              "",
 		DomainId:            "general-assistant", // 默认选择通用的
@@ -130,8 +145,9 @@ func getDefaultShortcutsForOS(goos string) map[string]shortcut.KeyBinding {
 			"move_down":     {ComboID: "Cmd+Option+Down", KeyName: "⌘⌥↓"},
 			"move_left":     {ComboID: "Cmd+Option+Left", KeyName: "⌘⌥←"},
 			"move_right":    {ComboID: "Cmd+Option+Right", KeyName: "⌘⌥→"},
-			"scroll_up":     {ComboID: "Cmd+Option+Shift+Up", KeyName: "⌘⌥⇧↑"},
-			"scroll_down":   {ComboID: "Cmd+Option+Shift+Down", KeyName: "⌘⌥⇧↓"},
+			"scroll_up":          {ComboID: "Cmd+Option+Shift+Up", KeyName: "⌘⌥⇧↑"},
+			"scroll_down":        {ComboID: "Cmd+Option+Shift+Down", KeyName: "⌘⌥⇧↓"},
+			"cycle_routing_mode": {ComboID: "Cmd+Shift+M", KeyName: "⌘⇧M"},
 		}
 	}
 	// Windows 默认快捷键
@@ -152,6 +168,7 @@ func getDefaultShortcutsForOS(goos string) map[string]shortcut.KeyBinding {
 		"scroll_down":          {ComboID: "34+164", KeyName: "Alt+PgDn"},
 		"clear_mobile_display": {ComboID: "67+160", KeyName: "Shift+C"},
 		"start_next_exam":      {ComboID: "78+160+162", KeyName: "Ctrl+Shift+N"},
+		"cycle_routing_mode":   {ComboID: "77+160+162", KeyName: "Ctrl+Shift+M"},
 	}
 }
 
@@ -230,6 +247,9 @@ func (c *Config) ToJSON() string {
 
 func (c *Config) Validate() error {
 	if _, err := c.NormalizedConnectionSettings(); err != nil {
+		return err
+	}
+	if err := ValidateRoutingSettings(*c); err != nil {
 		return err
 	}
 	if c.ScreenshotMode != "" && c.ScreenshotMode != "fullscreen" && c.ScreenshotMode != "window" {

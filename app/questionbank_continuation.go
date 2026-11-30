@@ -19,6 +19,16 @@ type QuestionBankContinuation struct {
 }
 
 func (a *App) ContinueQuestionBankSession(id string) (QuestionBankContinuation, error) {
+	result, err := a.continueQuestionBankSessionLocked(id)
+	if err != nil {
+		return QuestionBankContinuation{}, err
+	}
+	// Mobile 同步在释放 conversationMu 与 questionBank.mu 后执行，避免锁嵌套。
+	a.syncMobileContinuationDisplay(result.Detail)
+	return result, nil
+}
+
+func (a *App) continueQuestionBankSessionLocked(id string) (QuestionBankContinuation, error) {
 	a.conversationMu.Lock()
 	defer a.conversationMu.Unlock()
 
@@ -84,6 +94,7 @@ func (a *App) ContinueQuestionBankSession(id string) (QuestionBankContinuation, 
 	}
 
 	a.conversationRefs = append([]questionbank.ConversationTurnRef(nil), snapshot.Turns...)
+	a.clearFallbackQuestionTypeLocked()
 	a.invalidateSolveRetryLocked()
 	a.conversationEpoch++
 	result := QuestionBankContinuation{

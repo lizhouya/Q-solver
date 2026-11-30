@@ -64,6 +64,7 @@ func (cm *ConfigManager) Load() error {
 	startNextExamConfigured := true
 	sendFastConfigured := true
 	cancelSolveConfigured := true
+	cycleRoutingModeConfigured := true
 	data, err := os.ReadFile(cm.configPath)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("无法读取配置文件，原配置未修改，请检查文件访问权限后重试")
@@ -87,6 +88,7 @@ func (cm *ConfigManager) Load() error {
 		_, startNextExamConfigured = persisted.Shortcuts["start_next_exam"]
 		_, sendFastConfigured = persisted.Shortcuts["send_fast"]
 		_, cancelSolveConfigured = persisted.Shortcuts["cancel_solve"]
+		_, cycleRoutingModeConfigured = persisted.Shortcuts["cycle_routing_mode"]
 		if len(persisted.EndpointPath) == 0 {
 			cfg.EndpointPath = ""
 		}
@@ -96,6 +98,7 @@ func (cm *ConfigManager) Load() error {
 	defaultShortcuts := getDefaultShortcuts()
 	migrateDefaultShortcut(&cfg, "send_fast", defaultShortcuts["send_fast"], sendFastConfigured)
 	migrateDefaultShortcut(&cfg, "cancel_solve", defaultShortcuts["cancel_solve"], cancelSolveConfigured)
+	migrateDefaultShortcut(&cfg, "cycle_routing_mode", defaultShortcuts["cycle_routing_mode"], cycleRoutingModeConfigured)
 	if repaired := repairCorruptFunctionKeyShortcuts(&cfg); len(repaired) > 0 {
 		logger.Printf("已在内存修复 %d 项历史快捷键绑定", len(repaired))
 	}
@@ -152,8 +155,10 @@ func (cm *ConfigManager) Get() Config {
 }
 
 type connectionProfileUpdateMeta struct {
-	ID   *string `json:"connectionProfileId"`
-	Name *string `json:"connectionProfileName"`
+	ID                       *string `json:"connectionProfileId"`
+	Name                     *string `json:"connectionProfileName"`
+	PrimaryConnectionProfile *string `json:"primaryConnectionProfileId"`
+	SkipConnectionUpsert     bool    `json:"skipConnectionUpsert"`
 }
 
 // UpdateFromJSON 从前端 JSON 全量更新配置
@@ -188,37 +193,85 @@ func (cm *ConfigManager) UpdateFromJSON(jsonStr string) error {
 		return fmt.Errorf("解析配置 JSON 失败: %w", err)
 	}
 
-	normalizedConnection, err := normalizeConnectionFields(newConfig)
-	if err != nil {
-		return err
-	}
-	newConfig = normalizedConnection
-	newConfig.ConnectionProfiles = cloneConfigSnapshot(oldConfigCopy).ConnectionProfiles
-	newConfig.ActiveConnectionProfileID = oldConfigCopy.ActiveConnectionProfileID
+	if meta.SkipConnectionUpsert {
+		newConfig.ConnectionProfiles = cloneConfigSnapshot(oldConfigCopy).ConnectionProfiles
+		newConfig.ActiveConnectionProfileID = oldConfigCopy.ActiveConnectionProfileID
+		targetPrimaryID := oldConfigCopy.ActiveConnectionProfileID
+		if meta.PrimaryConnectionProfile != nil && strings.TrimSpace(*meta.PrimaryConnectionProfile) != "" {
+			targetPrimaryID = strings.TrimSpace(*meta.PrimaryConnectionProfile)
+		}
+		if len(newConfig.ConnectionProfiles) > 0 {
+			selectedProfile, ok := FindConnectionProfile(newConfig, targetPrimaryID)
+			if !ok {
+				return profileError(ProfileErrorNotFound)
+			}
+			newConfig.ActiveConnectionProfileID = selectedProfile.ID
+			ApplyProfileToActiveConnection(&newConfig, selectedProfile)
+		} else {
+			// 旧配置尚未迁移为正式 Profile，保留原有活动连接字段，仅应用新的 PrimaryModel。
+			newConfig.ConnectionMode = oldConfigCopy.ConnectionMode
+			newConfig.APIKey = oldConfigCopy.APIKey
+			newConfig.BaseURL = oldConfigCopy.BaseURL
+			newConfig.APIProtocol = oldConfigCopy.APIProtocol
+			newConfig.EndpointPath = oldConfigCopy.EndpointPath
+			newConfig.ExtraHeaders = cloneStringMap(oldConfigCopy.ExtraHeaders)
+			newConfig.ResponseFormat = oldConfigCopy.ResponseFormat
+			newConfig.RequestTemplate = oldConfigCopy.RequestTemplate
+			newConfig.ResponseJSONPointer = oldConfigCopy.ResponseJSONPointer
+			newConfig.AuthHeader = oldConfigCopy.AuthHeader
+			newConfig.AuthPrefix = oldConfigCopy.AuthPrefix
+			if strings.TrimSpace(newConfig.PrimaryModel) != "" {
+				newConfig.Model = strings.TrimSpace(newConfig.PrimaryModel)
+			} else {
+				newConfig.Model = oldConfigCopy.Model
+			}
+		}
+	} else {
+		normalizedConnection, err := normalizeConnectionFields(newConfig)
+		if err != nil {
+			return err
+		}
+		newConfig = normalizedConnection
+		newConfig.ConnectionProfiles = cloneConfigSnapshot(oldConfigCopy).ConnectionProfiles
+		newConfig.ActiveConnectionProfileID = oldConfigCopy.ActiveConnectionProfileID
 
-	selectedID := oldConfigCopy.ActiveConnectionProfileID
-	if meta.ID != nil {
-		selectedID = strings.TrimSpace(*meta.ID)
-	}
-	if meta.ID == nil && selectedID == "" {
-		selectedID = LegacyConnectionProfileID
-	}
-	if selectedID == LegacyConnectionProfileID && len(oldConfigCopy.ConnectionProfiles) > 0 {
-		return profileError(ProfileErrorInvalid)
-	}
+		selectedID := oldConfigCopy.ActiveConnectionProfileID
+		if meta.ID != nil {
+			selectedID = strings.TrimSpace(*meta.ID)
+		}
+		if meta.ID == nil && selectedID == "" {
+			selectedID = LegacyConnectionProfileID
+		}
+		if selectedID == LegacyConnectionProfileID && len(oldConfigCopy.ConnectionProfiles) > 0 {
+			return profileError(ProfileErrorInvalid)
+		}
 
-	selectedName := ""
-	if meta.Name != nil {
-		selectedName = *meta.Name
-	} else if existing, ok := FindConnectionProfile(oldConfigCopy, selectedID); ok {
-		selectedName = existing.Name
+		selectedName := ""
+		var existingProfile ConnectionProfile
+		hasExisting := false
+		if existing, ok := FindConnectionProfile(oldConfigCopy, selectedID); ok {
+			existingProfile = existing
+			hasExisting = true
+		}
+		if meta.Name != nil {
+			selectedName = *meta.Name
+		} else if hasExisting {
+			selectedName = existingProfile.Name
+		}
+		profileDraft := profileFromConnectionConfig(newConfig, selectedID, selectedName)
+		if hasExisting {
+			profileDraft.ProviderID = existingProfile.ProviderID
+			profileDraft.ImportedModels = cloneStringSlice(existingProfile.ImportedModels)
+		}
+		savedProfile, err := UpsertConnectionProfile(&newConfig, profileDraft)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(newConfig.PrimaryModel) == "" {
+			newConfig.PrimaryModel = savedProfile.Model
+		}
+		ApplyProfileToActiveConnection(&newConfig, savedProfile)
 	}
-	profileDraft := profileFromConnectionConfig(newConfig, selectedID, selectedName)
-	savedProfile, err := UpsertConnectionProfile(&newConfig, profileDraft)
-	if err != nil {
-		return err
-	}
-	ApplyProfileToActiveConnection(&newConfig, savedProfile)
 
 	normalized, err := newConfig.NormalizedConnectionSettings()
 	if err != nil {

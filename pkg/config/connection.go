@@ -468,7 +468,12 @@ func (c Config) NormalizedConnectionSettings() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return NormalizeConnectionProfiles(normalized)
+	result, err := NormalizeConnectionProfiles(normalized)
+	if err != nil {
+		return Config{}, err
+	}
+	ApplyRoutingDefaults(&result)
+	return result, nil
 }
 
 func validHeaderValue(value string) bool {

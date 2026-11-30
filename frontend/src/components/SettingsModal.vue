@@ -180,96 +180,277 @@
           class="tab-pane api-tab-pane"
           :class="{ 'model-dropdown-open': modelDropdownOpen }"
         >
-          <ConnectionProfileManager
-            :profiles="settingsStore.connectionProfiles"
-            :selected-id="settingsStore.selectedConnectionProfileID"
-            :active-id="settingsStore.activeConnectionProfileID"
-            :profile-name="settingsStore.connectionProfileName"
-            :loading="settingsStore.connectionProfileLoading"
-            :loaded="settingsStore.connectionProfileLoaded"
-            :pending-delete-id="settingsStore.pendingDeleteProfileID"
-            :automatic-name-preview="settingsStore.automaticConnectionProfileName"
-            @select="settingsStore.selectConnectionProfile"
-            @new="settingsStore.beginNewConnectionProfile"
-            @update:profile-name="settingsStore.connectionProfileName = $event"
-            @request-delete="settingsStore.requestDeleteConnectionProfile"
-            @cancel-delete="settingsStore.cancelDeleteConnectionProfile"
-            @confirm-delete="settingsStore.confirmDeleteConnectionProfile"
-          />
+          <div class="api-subtabs" role="tablist" aria-label="模型与 API 子界面">
+            <button
+              type="button"
+              role="tab"
+              class="api-subtab"
+              :class="{ active: apiSubTab === 'create' }"
+              :aria-selected="apiSubTab === 'create'"
+              @click="switchApiSubTab('create')"
+            >
+              <span class="api-subtab-title">创建 API</span>
+              <span class="api-subtab-desc">地址 · 密钥 · 导入模型 · 保存</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="api-subtab"
+              :class="{ active: apiSubTab === 'orchestrate' }"
+              :aria-selected="apiSubTab === 'orchestrate'"
+              @click="switchApiSubTab('orchestrate')"
+            >
+              <span class="api-subtab-title">模式编排</span>
+              <span class="api-subtab-desc">主辅双路 + 备用 · {{ draftRoutingLabel }}</span>
+            </button>
+          </div>
 
-          <ProviderSelect
-            v-model:apiKey="settingsStore.tempSettings.apiKey"
-            v-model:baseURL="settingsStore.tempSettings.baseURL"
-            v-model:apiProtocol="settingsStore.tempSettings.apiProtocol"
-            v-model:endpointPath="settingsStore.tempSettings.endpointPath"
-            v-model:responseFormat="settingsStore.tempSettings.responseFormat"
-            v-model:extraHeadersText="settingsStore.extraHeadersText"
-            v-model:requestTemplate="settingsStore.tempSettings.requestTemplate"
-            v-model:responseJSONPointer="settingsStore.tempSettings.responseJSONPointer"
-            v-model:authHeader="settingsStore.tempSettings.authHeader"
-            v-model:authPrefix="settingsStore.tempSettings.authPrefix"
-            :default-custom-template="settingsStore.defaultCustomTemplate()"
-            @select-preset="settingsStore.applyConnectionPreset"
-          />
+          <div v-show="apiSubTab === 'create'" class="api-subview">
+            <!-- 视图 1：已保存 API 列表（默认入口） -->
+            <ConnectionProfileManager
+              v-show="apiView === 'list'"
+              :profiles="settingsStore.connectionProfiles"
+              :selected-id="settingsStore.selectedConnectionProfileID"
+              :active-id="settingsStore.activeConnectionProfileID"
+              :primary-id="settingsStore.primaryConnectionProfileID"
+              :secondary-id="settingsStore.tempSettings.secondaryConnectionProfileId"
+              :fallback-id="settingsStore.tempSettings.fallbackConnectionProfileId"
+              :loading="settingsStore.connectionProfileLoading"
+              :loaded="settingsStore.connectionProfileLoaded"
+              :pending-delete-id="settingsStore.pendingDeleteProfileID"
+              @edit="editExistingApi"
+              @new="startAddVendor"
+              @request-delete="settingsStore.requestDeleteConnectionProfile"
+              @cancel-delete="settingsStore.cancelDeleteConnectionProfile"
+              @confirm-delete="settingsStore.confirmDeleteConnectionProfile"
+              @go-orchestrate="switchApiSubTab('orchestrate')"
+            />
 
-          <p v-if="settingsStore.legacyMigrationNotice" class="hint-text warning-hint">{{ settingsStore.legacyMigrationNotice }}</p>
-          <section class="connection-workspace">
-            <div class="form-group model-select-group">
-              <div class="model-header">
-                <label>模型名称</label>
-                <span class="catalog-state">{{ ui.modelCatalog.message || '可手填；候选目录仅供参考' }}</span>
+            <!-- 视图 2：搜索/分类选择供应商（CC-Switch 风格） -->
+            <ApiVendorPicker
+              v-if="apiView === 'pick-vendor'"
+              @back="backFromVendorPicker"
+              @select="selectVendorForForm"
+            />
+
+            <!-- 视图 3：单供应商配置表单（填 Key + 获取/添加模型 + 底部取消/添加） -->
+            <div v-show="apiView === 'form'" class="supplier-form-flow">
+              <div class="supplier-form-topbar">
+                <button type="button" class="back-btn" @click="cancelSupplierForm">‹ 返回</button>
+                <h3>{{ apiFormMode === 'edit' ? '编辑供应商' : '添加供应商' }}</h3>
               </div>
-              <ModelSelect
-                v-model="settingsStore.tempSettings.model"
-                :models="ui.availableModels"
-                :loading="ui.isLoadingModels"
-                :active="ui.showSettings && ui.activeTab === 'api'"
-                @open-change="modelDropdownOpen = $event"
+
+              <ProviderSelect
+                :provider-id="settingsStore.connectionProfileProviderID"
+                :profile-name="settingsStore.connectionProfileName"
+                :automatic-name-preview="settingsStore.automaticConnectionProfileName"
+                v-model:apiKey="settingsStore.tempSettings.apiKey"
+                v-model:baseURL="settingsStore.tempSettings.baseURL"
+                v-model:apiProtocol="settingsStore.tempSettings.apiProtocol"
+                v-model:endpointPath="settingsStore.tempSettings.endpointPath"
+                v-model:responseFormat="settingsStore.tempSettings.responseFormat"
+                v-model:extraHeadersText="settingsStore.extraHeadersText"
+                v-model:requestTemplate="settingsStore.tempSettings.requestTemplate"
+                v-model:responseJSONPointer="settingsStore.tempSettings.responseJSONPointer"
+                v-model:authHeader="settingsStore.tempSettings.authHeader"
+                v-model:authPrefix="settingsStore.tempSettings.authPrefix"
+                :default-custom-template="settingsStore.defaultCustomTemplate()"
+                @change-vendor="openVendorSwitcher"
+                @update:profileName="settingsStore.connectionProfileName = $event"
+                @select-preset="settingsStore.applyConnectionPreset"
               />
-            </div>
 
-            <p v-if="settingsStore.connectionValidationError" class="hint-text warning-hint" role="alert">{{ settingsStore.connectionValidationError }}</p>
-            <p class="probe-cost-notice">刷新目录只读取模型列表；测试连接会调用一次模型，可能产生少量费用。</p>
+              <p v-if="settingsStore.legacyMigrationNotice" class="hint-text warning-hint">{{ settingsStore.legacyMigrationNotice }}</p>
 
-            <div class="connection-actions">
-              <button
-                class="btn-primary connection-save-action"
-                :disabled="settingsStore.connectionSaveLoading || settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || !settingsStore.settingsLoaded || !settingsStore.tempSettings.baseURL || !settingsStore.tempSettings.model"
-                @click="settingsStore.saveConnectionSettings"
-              >{{ settingsStore.connectionSaveLoading ? '保存中…' : '保存 API 设置' }}</button>
-              <button
-                class="btn-secondary"
-                :disabled="settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || !settingsStore.canRefreshModelCatalog || ui.isLoadingModels || !settingsStore.tempSettings.baseURL"
-                @click="settingsStore.refreshModels"
-              >{{ ui.isLoadingModels ? '刷新中…' : '刷新候选模型' }}</button>
-              <button
-                class="btn-secondary"
-                :disabled="settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || ui.textProbeLoading || !settingsStore.tempSettings.baseURL || !settingsStore.tempSettings.model"
-                @click="settingsStore.testTextConnection"
-              >{{ ui.textProbeLoading ? '测试中…' : '测试 API 连接' }}</button>
-            </div>
-            <p v-if="!settingsStore.canRefreshModelCatalog" class="hint-text">自定义模板模式请手动填写模型</p>
-            <p :class="probeOutcomeClass(ui.probeStatus.text)">{{ probeStatusText(ui.probeStatus.text, '文字') }}</p>
-
-            <details class="probe-advanced">
-              <summary>高级验证</summary>
-              <div class="probe-card">
-                <div class="probe-card-header">
-                  <div>
-                    <strong>图片实测</strong>
-                    <p>发送一张本地生成的合成测试图，用于确认多模态链路。</p>
+              <section class="connection-workspace">
+                <div class="form-group model-select-group">
+                  <div class="model-header">
+                    <label>模型配置（{{ settingsStore.connectionProfileModels.length }}）</label>
+                    <div class="model-config-btns">
+                      <button
+                        type="button"
+                        class="btn-inline-action"
+                        :disabled="settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || !settingsStore.canRefreshModelCatalog || ui.isLoadingModels || !settingsStore.tempSettings.baseURL"
+                        @click="settingsStore.refreshModels"
+                      >{{ ui.isLoadingModels ? '获取中…' : '↓ 获取模型列表' }}</button>
+                      <button
+                        type="button"
+                        class="btn-inline-action"
+                        @click="openManualModelBox"
+                      >+ 手动添加</button>
+                    </div>
                   </div>
+                  <span class="catalog-state">{{ ui.modelCatalog.message || '点「获取模型列表」自动拉取，或点「+ 手动添加」填写模型 ID' }}</span>
+
+                  <div v-if="currentVendorRecommendedModels.length > 0" class="recommended-models-row">
+                    <span class="rec-label">快捷推荐：</span>
+                    <button
+                      v-for="m in currentVendorRecommendedModels"
+                      :key="m"
+                      type="button"
+                      class="rec-chip"
+                      :class="{ added: settingsStore.connectionProfileModels.includes(m) }"
+                      @click="settingsStore.toggleConnectionProfileModel(m)"
+                    >{{ settingsStore.connectionProfileModels.includes(m) ? '✓ ' : '+ ' }}{{ m }}</button>
+                  </div>
+
+                  <div v-if="ui.availableModels.length > 0" class="import-catalog-picker">
+                    <div class="import-picker-toolbar">
+                      <input
+                        v-model="catalogFilter"
+                        type="text"
+                        class="import-filter-input"
+                        placeholder="筛选接口返回的模型…"
+                      />
+                      <button type="button" class="mini-link" @click="selectAllFilteredModels">全选筛选结果</button>
+                    </div>
+                    <div class="import-picker-list">
+                      <label
+                        v-for="item in filteredCatalogModels"
+                        :key="item"
+                        class="import-model-option"
+                        :class="{ checked: settingsStore.connectionProfileModels.includes(item) }"
+                      >
+                        <input
+                          type="checkbox"
+                          :checked="settingsStore.connectionProfileModels.includes(item)"
+                          @change="settingsStore.toggleConnectionProfileModel(item)"
+                        />
+                        <span class="mono">{{ item }}</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div v-show="showManualModelInput || settingsStore.connectionProfileModels.length === 0" class="manual-model-row">
+                    <ModelSelect
+                      v-model="settingsStore.tempSettings.model"
+                      :models="ui.availableModels"
+                      :loading="ui.isLoadingModels"
+                      :active="ui.showSettings && ui.activeTab === 'api'"
+                      @open-change="modelDropdownOpen = $event"
+                    />
+                    <button
+                      type="button"
+                      class="btn-secondary add-model-btn"
+                      :disabled="!settingsStore.tempSettings.model || !settingsStore.tempSettings.model.trim()"
+                      @click="addCurrentManualModel"
+                    >+ 加入</button>
+                  </div>
+
+                  <div class="saved-models-box">
+                    <div class="saved-models-head">
+                      <span class="saved-models-label">已加入该 API 的模型（{{ settingsStore.connectionProfileModels.length }}）</span>
+                      <button
+                        v-if="settingsStore.connectionProfileModels.length > 0"
+                        type="button"
+                        class="mini-link"
+                        @click="settingsStore.setConnectionProfileModels([])"
+                      >清空</button>
+                    </div>
+                    <div v-if="settingsStore.connectionProfileModels.length > 0" class="model-table-list">
+                      <div
+                        v-for="modelName in settingsStore.connectionProfileModels"
+                        :key="modelName"
+                        class="model-table-row"
+                        :class="{ active: settingsStore.tempSettings.model === modelName }"
+                      >
+                        <span class="model-row-id mono" @click="settingsStore.tempSettings.model = modelName">{{ modelName }}</span>
+                        <div class="model-row-ops">
+                          <span v-if="settingsStore.tempSettings.model === modelName" class="default-tag">默认 / 测试</span>
+                          <button
+                            v-else
+                            type="button"
+                            class="mini-link"
+                            @click="settingsStore.tempSettings.model = modelName"
+                          >设为测试</button>
+                          <button
+                            type="button"
+                            class="chip-remove"
+                            aria-label="移除模型"
+                            @click="settingsStore.removeConnectionProfileModel(modelName)"
+                          >×</button>
+                        </div>
+                      </div>
+                    </div>
+                    <p v-else class="saved-models-empty">尚未添加模型；点击上方「↓ 获取模型列表」勾选，或在输入框填好模型名点「+ 加入」。</p>
+                  </div>
+                </div>
+
+                <p v-if="settingsStore.connectionValidationError" class="hint-text warning-hint" role="alert">{{ settingsStore.connectionValidationError }}</p>
+                <p class="probe-cost-notice">获取模型列表只读取目录；测试连接会调用一次模型，可能产生少量费用。</p>
+
+                <div class="connection-actions">
+                  <button
+                    class="btn-primary connection-save-action"
+                    :disabled="settingsStore.connectionSaveLoading || settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || !settingsStore.settingsLoaded || !settingsStore.tempSettings.baseURL || (!settingsStore.tempSettings.model && settingsStore.connectionProfileModels.length === 0)"
+                    @click="submitSupplierForm"
+                  >{{ settingsStore.connectionSaveLoading ? '保存中…' : (apiFormMode === 'edit' ? '保存修改（入库）' : '添加供应商（保存 API 设置）') }}</button>
                   <button
                     class="btn-secondary"
-                    :disabled="settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || ui.visionProbeLoading || !settingsStore.tempSettings.model"
-                    @click="settingsStore.testVisionConnection"
-                  >{{ ui.visionProbeLoading ? '测试中…' : '开始图片实测' }}</button>
+                    :disabled="settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || ui.textProbeLoading || !settingsStore.tempSettings.baseURL || !settingsStore.tempSettings.model"
+                    @click="settingsStore.testTextConnection"
+                  >{{ ui.textProbeLoading ? '测试中…' : '测试 API 连接' }}</button>
+                  <button
+                    type="button"
+                    class="btn-secondary"
+                    @click="cancelSupplierForm"
+                  >取消</button>
                 </div>
-                <p :class="probeOutcomeClass(ui.probeStatus.vision)">{{ probeStatusText(ui.probeStatus.vision, '图片') }}</p>
-              </div>
-            </details>
+                <p v-if="!settingsStore.canRefreshModelCatalog" class="hint-text">自定义模板模式请手动填写模型</p>
+                <p :class="probeOutcomeClass(ui.probeStatus.text)">{{ probeStatusText(ui.probeStatus.text, '文字') }}</p>
 
-          </section>
+                <details class="probe-advanced">
+                  <summary>高级验证</summary>
+                  <div class="probe-card">
+                    <div class="probe-card-header">
+                      <div>
+                        <strong>图片实测</strong>
+                        <p>发送一张本地生成的合成测试图，用于确认多模态链路。</p>
+                      </div>
+                      <button
+                        class="btn-secondary"
+                        :disabled="settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded || ui.visionProbeLoading || !settingsStore.tempSettings.model"
+                        @click="settingsStore.testVisionConnection"
+                      >{{ ui.visionProbeLoading ? '测试中…' : '开始图片实测' }}</button>
+                    </div>
+                    <p :class="probeOutcomeClass(ui.probeStatus.vision)">{{ probeStatusText(ui.probeStatus.vision, '图片') }}</p>
+                  </div>
+                </details>
+              </section>
+            </div>
+          </div>
+
+          <div v-show="apiSubTab === 'orchestrate'" class="api-subview">
+            <ModelRoutingPanel
+              :profiles="settingsStore.connectionProfiles"
+              :primary-id="settingsStore.primaryConnectionProfileID"
+              :primary-model="settingsStore.tempSettings.primaryModel"
+              :secondary-id="settingsStore.tempSettings.secondaryConnectionProfileId"
+              :secondary-model="settingsStore.tempSettings.secondaryModel"
+              :fallback-id="settingsStore.tempSettings.fallbackConnectionProfileId"
+              :fallback-model="settingsStore.tempSettings.fallbackModel"
+              :strategy="settingsStore.tempSettings.routingStrategy"
+              :hedge-delay-ms="settingsStore.tempSettings.hedgeDelayMs"
+              :first-token-timeout-ms="settingsStore.tempSettings.firstTokenTimeoutMs"
+              :mode-options="settingsStore.routingModeOptions"
+              :cycle-shortcut="settingsStore.cycleRoutingShortcut"
+              :loading="settingsStore.connectionProfileLoading"
+              :saving="settingsStore.orchestrationSaveLoading"
+              @select-primary-profile="settingsStore.selectPrimaryProfileForOrchestration"
+              @select-secondary-profile="settingsStore.selectSecondaryProfileForOrchestration"
+              @select-fallback-profile="settingsStore.selectFallbackProfileForOrchestration"
+              @update:primary-model="settingsStore.tempSettings.primaryModel = $event"
+              @update:secondary-model="settingsStore.tempSettings.secondaryModel = $event"
+              @update:fallback-model="settingsStore.tempSettings.fallbackModel = $event"
+              @update:strategy="settingsStore.tempSettings.routingStrategy = $event"
+              @update:hedge-delay-ms="settingsStore.tempSettings.hedgeDelayMs = $event"
+              @update:first-token-timeout-ms="settingsStore.tempSettings.firstTokenTimeoutMs = $event"
+              @create-new-api="openCreateNewApi"
+              @cycle-mode="settingsStore.cycleRoutingMode"
+              @open-shortcuts="ui.activeTab = 'general'"
+              @save-orchestration="settingsStore.saveOrchestrationSettings"
+            />
+          </div>
         </div>
         <div v-show="ui.activeTab === 'scene'" class="tab-pane scene-tab-pane">
             <div class="form-group domain-group">
@@ -282,9 +463,11 @@
         <p class="hint-text warning-hint">{{ settingsStore.settingsLoadError }}</p>
         <button class="btn-secondary" :disabled="settingsStore.settingsLoading" @click="settingsStore.loadSettings">重新读取配置</button>
       </div>
-      <div class="modal-footer">
-        <button class="btn-primary" :disabled="savingAll || !settingsStore.settingsLoaded || settingsStore.settingsLoading || settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded" @click="saveAllSettings">{{ savingAll ? '保存中…' : '保存全部设置' }}</button>
-      </div>
+      <template v-if="showGlobalModalFooter">
+        <div class="modal-footer">
+          <button class="btn-primary" :disabled="savingAll || !settingsStore.settingsLoaded || settingsStore.settingsLoading || settingsStore.connectionProfileLoading || !settingsStore.connectionProfileLoaded" @click="saveAllSettings">{{ savingAll ? '保存中…' : '保存全部设置' }}</button>
+        </div>
+      </template>
     </div>
   </div>
 </template>
@@ -297,11 +480,14 @@ import { useQuestionBankStore } from '../stores/questionbank'
 import { useMobileStore } from '../stores/mobile'
 import ResumeImport from './ResumeImport.vue'
 import ProviderSelect from './ProviderSelect.vue'
+import ApiVendorPicker from './ApiVendorPicker.vue'
 import ConnectionProfileManager from './ConnectionProfileManager.vue'
+import ModelRoutingPanel from './ModelRoutingPanel.vue'
 import ModelSelect from './ModelSelect.vue'
 import DomainSelector from './DomainSelector.vue'
 import ScreenshotSettings from './ScreenshotSettings.vue'
 import Icon from './Icon.vue'
+import { findApiProvider } from '../utils/api-providers'
 
 const ui = useUIStore()
 const settingsStore = useSettingsStore()
@@ -309,12 +495,122 @@ const questionBank = useQuestionBankStore()
 const mobile = useMobileStore()
 const savingAll = ref(false)
 const modelDropdownOpen = ref(false)
+const apiSubTab = ref('create')
+const apiView = ref('list') // 'list' | 'pick-vendor' | 'form'
+const apiFormMode = ref('add') // 'add' | 'edit'
+const showManualModelInput = ref(false)
+const catalogFilter = ref('')
+
+const showGlobalModalFooter = computed(() => !(
+  ui.activeTab === 'api' && apiSubTab.value === 'create' && apiView.value !== 'list'
+))
+
+const currentVendorRecommendedModels = computed(() => {
+  const vendor = findApiProvider(settingsStore.connectionProfileProviderID)
+  return Array.isArray(vendor?.recommendedModels) ? vendor.recommendedModels : []
+})
+
+const filteredCatalogModels = computed(() => {
+  const q = catalogFilter.value.trim().toLowerCase()
+  const list = Array.isArray(ui.availableModels) ? ui.availableModels : []
+  if (!q) return list
+  return list.filter(item => String(item).toLowerCase().includes(q))
+})
+
+function selectAllFilteredModels() {
+  const merged = [...settingsStore.connectionProfileModels, ...filteredCatalogModels.value]
+  settingsStore.setConnectionProfileModels(merged)
+}
+
+const draftRoutingLabel = computed(() => {
+  const found = settingsStore.routingModeOptions.find(item => item.id === settingsStore.tempSettings.routingStrategy)
+  return found ? found.label : '仅主模型'
+})
+
+function switchApiSubTab(tab) {
+  apiSubTab.value = tab
+  if (tab !== 'create') {
+    modelDropdownOpen.value = false
+  } else if (apiView.value !== 'list' && apiView.value !== 'pick-vendor' && apiView.value !== 'form') {
+    apiView.value = 'list'
+  }
+}
+
+function startAddVendor() {
+  apiFormMode.value = 'add'
+  apiView.value = 'pick-vendor'
+  modelDropdownOpen.value = false
+  catalogFilter.value = ''
+}
+
+function openCreateNewApi() {
+  apiSubTab.value = 'create'
+  startAddVendor()
+}
+
+function backFromVendorPicker() {
+  if (apiFormMode.value === 'edit' && settingsStore.selectedConnectionProfileID) {
+    apiView.value = 'form'
+    return
+  }
+  apiView.value = 'list'
+}
+
+function selectVendorForForm(vendor) {
+  if (apiFormMode.value === 'add') {
+    settingsStore.beginNewConnectionProfile()
+  }
+  settingsStore.applyConnectionPreset(vendor)
+  showManualModelInput.value = false
+  catalogFilter.value = ''
+  apiView.value = 'form'
+}
+
+function openVendorSwitcher() {
+  apiView.value = 'pick-vendor'
+  modelDropdownOpen.value = false
+}
+
+async function editExistingApi(id) {
+  const ok = await settingsStore.selectConnectionProfile(id)
+  if (!ok) return
+  apiFormMode.value = 'edit'
+  showManualModelInput.value = false
+  catalogFilter.value = ''
+  apiView.value = 'form'
+}
+
+function cancelSupplierForm() {
+  modelDropdownOpen.value = false
+  apiView.value = 'list'
+}
+
+function openManualModelBox() {
+  showManualModelInput.value = true
+}
+
+function addCurrentManualModel() {
+  if (settingsStore.addConnectionProfileModel(settingsStore.tempSettings.model)) {
+    ui.showToast(`已加入模型 ${settingsStore.tempSettings.model}`, 'success')
+  }
+}
+
+async function submitSupplierForm() {
+  const saved = await settingsStore.saveConnectionSettings({ activate: false })
+  if (saved) {
+    modelDropdownOpen.value = false
+    apiView.value = 'list'
+  }
+}
 
 watch(() => ui.showSettings, (visible) => {
   if (!visible) {
     modelDropdownOpen.value = false
     return
   }
+  apiView.value = 'list'
+  showManualModelInput.value = false
+  catalogFilter.value = ''
   questionBank.beginPreferenceEdit()
   mobile.refresh()
 })
@@ -546,6 +842,311 @@ const screenshotConfig = computed({
   display: block;
 }
 .api-tab-pane.model-dropdown-open { overflow-y: hidden; }
+.api-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+.api-subtab {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  transition: all var(--duration-fast) ease;
+}
+.api-subtab:hover {
+  background: var(--surface-elevated);
+}
+.api-subtab.active {
+  background: var(--accent-muted);
+  border-color: var(--accent);
+}
+.api-subtab-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.api-subtab.active .api-subtab-title {
+  color: var(--accent);
+}
+.api-subtab-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.api-subview {
+  min-width: 0;
+}
+.supplier-form-flow {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.supplier-form-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.supplier-form-topbar h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.back-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.back-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.model-config-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.btn-inline-action {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-inline-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn-inline-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.recommended-models-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.rec-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.rec-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.rec-chip:hover,
+.rec-chip.added {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+  color: var(--accent);
+}
+.model-table-list {
+  display: grid;
+  gap: 6px;
+}
+.model-table-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+.model-table-row.active {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+}
+.model-row-id {
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.model-row-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.default-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--text-inverse);
+}
+.saved-models-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+.saved-models-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.saved-models-label {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.mini-link {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+.mini-link:hover { text-decoration: underline; }
+.saved-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.saved-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.saved-model-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+  color: var(--accent);
+  font-weight: 600;
+}
+.chip-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+.saved-models-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.manual-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+.add-model-btn {
+  min-height: 38px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.import-catalog-picker {
+  margin-top: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  overflow: hidden;
+}
+.import-picker-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.import-filter-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+.import-picker-list {
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 4px;
+}
+.import-model-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  min-width: 0;
+}
+.import-model-option:hover {
+  background: var(--surface-elevated);
+}
+.import-model-option.checked {
+  background: var(--accent-muted);
+  color: var(--accent);
+  font-weight: 600;
+}
+.import-model-option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .connection-workspace {
   min-width: 0;
   display: grid;

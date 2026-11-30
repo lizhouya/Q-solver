@@ -11,19 +11,24 @@ import (
 )
 
 type ConnectionProfileSummary struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	AddressLabel string `json:"addressLabel"`
-	APIProtocol  string `json:"apiProtocol"`
-	Model        string `json:"model"`
-	Active       bool   `json:"active"`
-	APIKeySet    bool   `json:"apiKeySet"`
-	TemplateSet  bool   `json:"templateSet"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	ProviderID   string   `json:"providerId,omitempty"`
+	AddressLabel string   `json:"addressLabel"`
+	APIProtocol  string   `json:"apiProtocol"`
+	Model        string   `json:"model"`
+	Models       []string `json:"models,omitempty"`
+	Active       bool     `json:"active"`
+	APIKeySet    bool     `json:"apiKeySet"`
+	TemplateSet  bool     `json:"templateSet"`
 }
 
 type ConnectionProfileDraft struct {
 	ID         string          `json:"id"`
 	Name       string          `json:"name"`
+	ProviderID string          `json:"providerId,omitempty"`
+	Models     []string        `json:"models,omitempty"`
+	Activate   *bool           `json:"activate,omitempty"`
 	Connection ConnectionDraft `json:"connection"`
 }
 
@@ -111,12 +116,15 @@ func connectionAddressLabel(rawURL string) string {
 }
 
 func connectionProfileSummary(profile config.ConnectionProfile, activeID string) ConnectionProfileSummary {
+	models := config.NormalizeImportedModels(profile.ImportedModels, profile.Model)
 	return ConnectionProfileSummary{
 		ID:           profile.ID,
 		Name:         profile.Name,
+		ProviderID:   profile.ProviderID,
 		AddressLabel: connectionAddressLabel(profile.BaseURL),
 		APIProtocol:  profile.APIProtocol,
 		Model:        profile.Model,
+		Models:       models,
 		Active:       profile.ID == activeID,
 		APIKeySet:    strings.TrimSpace(profile.APIKey) != "",
 		TemplateSet:  strings.TrimSpace(profile.RequestTemplate) != "",
@@ -149,9 +157,15 @@ func cloneHeaders(source map[string]string) map[string]string {
 }
 
 func connectionProfileFromDraft(draft ConnectionProfileDraft, connection config.Config) config.ConnectionProfile {
+	models := config.NormalizeImportedModels(draft.Models, connection.Model)
+	defaultModel := strings.TrimSpace(connection.Model)
+	if defaultModel == "" && len(models) > 0 {
+		defaultModel = models[0]
+	}
 	return config.ConnectionProfile{
 		ID:                  draft.ID,
 		Name:                draft.Name,
+		ProviderID:          strings.TrimSpace(draft.ProviderID),
 		APIKey:              connection.APIKey,
 		BaseURL:             connection.BaseURL,
 		APIProtocol:         connection.APIProtocol,
@@ -162,7 +176,8 @@ func connectionProfileFromDraft(draft ConnectionProfileDraft, connection config.
 		ResponseJSONPointer: connection.ResponseJSONPointer,
 		AuthHeader:          connection.AuthHeader,
 		AuthPrefix:          connection.AuthPrefix,
-		Model:               connection.Model,
+		Model:               defaultModel,
+		ImportedModels:      models,
 	}
 }
 
@@ -219,7 +234,13 @@ func (a *App) GetConnectionProfile(id string) GetConnectionProfileResult {
 	if !ok {
 		return GetConnectionProfileResult{Error: connectionProfileError(config.ProfileErrorNotFound)}
 	}
-	draft := ConnectionProfileDraft{ID: profile.ID, Name: profile.Name, Connection: connectionDraftFromProfile(profile)}
+	draft := ConnectionProfileDraft{
+		ID:         profile.ID,
+		Name:       profile.Name,
+		ProviderID: profile.ProviderID,
+		Models:     config.NormalizeImportedModels(profile.ImportedModels, profile.Model),
+		Connection: connectionDraftFromProfile(profile),
+	}
 	return GetConnectionProfileResult{Success: true, Profile: &draft}
 }
 
@@ -232,30 +253,47 @@ func (a *App) SaveConnectionSettings(draft ConnectionProfileDraft) SaveConnectio
 		return connectionProfileSaveError(err, config.ProfileErrorInvalid)
 	}
 	profileDraft := connectionProfileFromDraft(draft, connection)
+	shouldActivate := draft.Activate == nil || *draft.Activate
 	var savedProfile config.ConnectionProfile
 	var patchErr error
 	err = a.configManager.PatchValidated(func(cfg *config.Config) {
+		hadProfiles := len(cfg.ConnectionProfiles) > 0 && strings.TrimSpace(cfg.ActiveConnectionProfileID) != ""
 		savedProfile, patchErr = config.UpsertConnectionProfile(cfg, profileDraft)
-		if patchErr == nil {
+		if patchErr != nil {
+			return
+		}
+		if shouldActivate || !hadProfiles {
+			if !hadProfiles || cfg.ActiveConnectionProfileID != savedProfile.ID {
+				cfg.PrimaryModel = savedProfile.Model
+			} else if strings.TrimSpace(savedProfile.Model) != "" && shouldActivate {
+				cfg.PrimaryModel = savedProfile.Model
+			}
+			config.ApplyProfileToActiveConnection(cfg, savedProfile)
+		} else if cfg.ActiveConnectionProfileID == savedProfile.ID {
+			// 编辑当前活动主连接时同步刷新其地址/密钥，保留编排中选定的主模型。
 			config.ApplyProfileToActiveConnection(cfg, savedProfile)
 		}
 	}, func(candidate config.Config) error {
 		if patchErr != nil {
 			return patchErr
 		}
-		_, providerErr := llm.NewProvider(candidate)
-		return providerErr
+		laneCfg := config.ConfigFromConnectionProfile(savedProfile)
+		if _, providerErr := llm.NewProvider(laneCfg); providerErr != nil {
+			return providerErr
+		}
+		_, activeErr := llm.NewProvider(candidate)
+		return activeErr
 	})
 	if err != nil {
 		return connectionProfileSaveError(err, config.ProfileErrorSaveFailed)
 	}
 	cfg := a.configManager.Get()
-	stored, ok := config.FindConnectionProfile(cfg, cfg.ActiveConnectionProfileID)
+	stored, ok := config.FindConnectionProfile(cfg, savedProfile.ID)
 	if !ok {
 		return connectionProfileSaveError(nil, config.ProfileErrorSaveFailed)
 	}
 	summary := connectionProfileSummary(stored, cfg.ActiveConnectionProfileID)
-	view := connectionSettingsView(cfg)
+	view := connectionSettingsView(config.ConfigFromConnectionProfile(stored))
 	return SaveConnectionResult{Success: true, Profile: &summary, Connection: &view}
 }
 

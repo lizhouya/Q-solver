@@ -92,3 +92,47 @@ func TestSystemBehaviorPromptRequiresExplicitVisionFailure(t *testing.T) {
 		"不得依据题号摘要、历史对话或任何文本提示生成、猜测或补全题目",
 	)
 }
+
+func TestSystemBehaviorPromptBilingualAndSpeakingContract(t *testing.T) {
+	prompt := GetSystemBehaviorPrompt()
+	requirePromptFragments(t, prompt,
+		"<BilingualRules>",
+		"当截图题目为英文，或题干/要求明确提到用英语解答时，改用中英双语给出回答",
+		"普通纯中文且未要求英语解答的题目继续仅用简体中文回答",
+		"大学英语四六级（CET-4/CET-6）左右的自然实用水平",
+		"避免堆砌生僻高难词和冗长书面从句",
+		"英语口语与英文开放问答",
+		"按意群拆分为 2～4 个简短自然段",
+		"**EN:**",
+		"**ZH:**",
+		"宽屏左右对照和窄屏/手机上下对照排版",
+		"英语口语题和英文简答题题型填“简答”",
+		"单行纯英文完整或核心回答",
+	)
+}
+
+func TestSpeedPromptSupportsBilingualConciseOutput(t *testing.T) {
+	prompt := GetPrompt("gen-speed")
+	requirePromptFragments(t, prompt,
+		"When the question is in English or asks for an English answer",
+		"**EN:** / **ZH:**",
+		"CET-4/CET-6",
+		"Segment Question Type",
+		"> **当前分段题型**：",
+	)
+}
+
+func TestSystemBehaviorPromptSegmentQuestionTypeContract(t *testing.T) {
+	prompt := GetSystemBehaviorPrompt()
+	requirePromptFragments(t, prompt,
+		"<SegmentQuestionTypeRules>",
+		"分段题型记忆",
+		"> **当前分段题型**：",
+		"> **作答要求**：",
+		"纯说明页处理",
+		"不得凭空编造题目",
+		"【当前分段题型上下文】",
+		"以当前截图为准",
+		"覆盖旧题型",
+	)
+}

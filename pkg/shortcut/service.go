@@ -155,6 +155,12 @@ func (s *Service) handleTrigger(action string) {
 		s.delegate.EmitEvent("request-clear-mobile-display")
 	case "start_next_exam":
 		s.delegate.EmitEvent("request-start-next-exam")
+	case "cycle_routing_mode":
+		if cycler, ok := s.delegate.(interface{ CycleRoutingMode() }); ok {
+			cycler.CycleRoutingMode()
+		} else {
+			s.delegate.EmitEvent("request-cycle-routing-mode")
+		}
 	}
 }
 

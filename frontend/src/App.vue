@@ -98,6 +98,7 @@ onMounted(() => {
   })
   on('request-clear-mobile-display', requestMobileClearFromShortcut)
   on('request-start-next-exam', questionBank.requestStartNextExam)
+  on('routing-mode-changed', (payload) => settingsStore.applyRoutingModeEvent(payload))
 
   api.getInitStatus().then(s => { ui.initStatus = s })
   on('init-status', (s) => { ui.initStatus = s })

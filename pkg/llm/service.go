@@ -15,9 +15,10 @@ import (
 
 // Service 管理当前活动模型 provider，并为未保存的连接草稿创建隔离 provider。
 type Service struct {
-	mu       sync.RWMutex
-	config   config.Config
-	provider Provider
+	mu           sync.RWMutex
+	config       config.Config
+	provider     Provider
+	onRouteEvent func(RouteDecision)
 }
 
 func NewService(cfg config.Config, cm *config.ConfigManager) *Service {
@@ -37,8 +38,16 @@ func NewService(cfg config.Config, cm *config.ConfigManager) *Service {
 	return s
 }
 
+// SetRouteObserver 注册多模型路由胜出/回退通知回调，并刷新当前路由 Provider。
+func (s *Service) SetRouteObserver(observer func(RouteDecision)) {
+	s.mu.Lock()
+	s.onRouteEvent = observer
+	s.updateProviderLocked()
+	s.mu.Unlock()
+}
+
 func (s *Service) updateProviderLocked() {
-	provider, err := NewProvider(s.config)
+	provider, err := NewRoutedProvider(s.config, s.onRouteEvent)
 	if err != nil {
 		s.provider = nil
 		return

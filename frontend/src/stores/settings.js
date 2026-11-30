@@ -21,6 +21,14 @@ export const useSettingsStore = defineStore('settings', () => {
     authPrefix: '',
     model: '',
     assistantModel: '',
+    routingStrategy: 'single',
+    primaryModel: '',
+    secondaryConnectionProfileId: '',
+    secondaryModel: '',
+    fallbackConnectionProfileId: '',
+    fallbackModel: '',
+    hedgeDelayMs: 3000,
+    firstTokenTimeoutMs: 15000,
     prompt: '',
     domainId: 'general-assistant',
     transparency: 0,
@@ -62,10 +70,14 @@ export const useSettingsStore = defineStore('settings', () => {
   const legacyMigrationNotice = ref('')
   const connectionProfiles = ref([])
   const activeConnectionProfileID = ref('')
+  const primaryConnectionProfileID = ref('')
   const selectedConnectionProfileID = ref('')
   const connectionProfileName = ref('')
+  const connectionProfileProviderID = ref('openai_compatible')
+  const connectionProfileModels = ref([])
   const connectionProfileLoading = ref(false)
   const connectionProfileLoaded = ref(false)
+  const orchestrationSaveLoading = ref(false)
   const pendingDeleteProfileID = ref('')
   const shortcuts = reactive({})
   const tempShortcuts = reactive({})
@@ -98,6 +110,7 @@ export const useSettingsStore = defineStore('settings', () => {
     { action: 'scroll_down', label: '向下滚动', default: 'Alt+PgDn', macDefault: 'Cmd+Option+Shift+Down' },
     { action: 'clear_mobile_display', label: '清空同步端显示', default: 'Shift+C', windowsOnly: true },
     { action: 'start_next_exam', label: '开始下一套', default: 'Ctrl+Shift+N', windowsOnly: true },
+    { action: 'cycle_routing_mode', label: '切换模型模式', default: 'Ctrl+Shift+M', macDefault: '⌘⇧M' },
   ]
   const shortcutActions = computed(() =>
     allShortcutActions.filter(item => !item.windowsOnly || !isMacOS.value)
@@ -123,6 +136,48 @@ export const useSettingsStore = defineStore('settings', () => {
   const cancelSolveShortcut = computed(() => shortcuts.cancel_solve?.keyName || (isMacOS.value ? '⌘⇧X' : 'Ctrl+Shift+X'))
   const deleteShortcut = computed(() => shortcuts.delete?.keyName || 'Ctrl+D')
   const toggleShortcut = computed(() => shortcuts.toggle?.keyName || 'F9')
+  const cycleRoutingShortcut = computed(() => shortcuts.cycle_routing_mode?.keyName || (isMacOS.value ? '⌘⇧M' : 'Ctrl+Shift+M'))
+
+  const routingModeOptions = [
+    {
+      id: 'single',
+      label: '仅主模型',
+      shortLabel: '单路',
+      badge: '省费用',
+      description: '仅使用主模型解题，不发起并行请求或自动回退，行为与原版一致。',
+    },
+    {
+      id: 'fallback',
+      label: '主备回退',
+      shortLabel: '回退',
+      badge: '高可用',
+      description: '优先调用主模型；遇到 429 限流、401/403 鉴权失败、5xx、超时或空响应时依次回退辅模型 → 备用模型。',
+    },
+    {
+      id: 'hedged',
+      label: '智能对冲',
+      shortLabel: '对冲',
+      badge: '推荐',
+      description: '先发主模型；超过对冲延迟仍无首字或主路早错时立刻并行拉起辅模型，谁先吐正文就采用谁；两路皆败走备用。',
+    },
+    {
+      id: 'race',
+      label: '双路竞速',
+      shortLabel: '竞速',
+      badge: '低延迟',
+      description: '主模型与辅模型同时发出，哪一路先输出有效正文就立即采用并取消另一路；两路皆败走备用模型兜底。',
+    },
+  ]
+
+  const routingStrategyLabel = computed(() => {
+    const found = routingModeOptions.find(item => item.id === settings.routingStrategy)
+    return found ? found.label : '仅主模型'
+  })
+
+  const routingStrategyShortLabel = computed(() => {
+    const found = routingModeOptions.find(item => item.id === settings.routingStrategy)
+    return found ? found.shortLabel : '单路'
+  })
 
   const statusText = ref('就绪')
   const statusIcon = ref('●')
@@ -239,6 +294,14 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function applyConfig(config) {
     settings.assistantModel = config.assistantModel || ''
+    settings.routingStrategy = config.routingStrategy || 'single'
+    settings.primaryModel = config.primaryModel || ''
+    settings.secondaryConnectionProfileId = config.secondaryConnectionProfileId || ''
+    settings.secondaryModel = config.secondaryModel || ''
+    settings.fallbackConnectionProfileId = config.fallbackConnectionProfileId || ''
+    settings.fallbackModel = config.fallbackModel || ''
+    settings.hedgeDelayMs = Number(config.hedgeDelayMs) > 0 ? Number(config.hedgeDelayMs) : 3000
+    settings.firstTokenTimeoutMs = Number(config.firstTokenTimeoutMs) > 0 ? Number(config.firstTokenTimeoutMs) : 15000
     settings.prompt = config.prompt || ''
     settings.domainId = config.domainId || 'general-assistant'
     settings.compressionQuality = config.compressionQuality || 80
@@ -281,43 +344,51 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function normalizeModelList(models, fallbackModel = '') {
+    const seen = new Set()
+    const list = []
+    const push = (raw) => {
+      const value = String(raw || '').trim()
+      if (!value || seen.has(value) || list.length >= 200) return
+      seen.add(value)
+      list.push(value)
+    }
+    if (Array.isArray(models)) models.forEach(push)
+    push(fallbackModel)
+    return list
+  }
+
+  function inferProviderID(providerId, baseURL, apiProtocol) {
+    if (providerId) return providerId
+    if (apiProtocol === 'custom_json') return 'custom_json'
+    if (apiProtocol === 'anthropic_messages') return 'anthropic'
+    const lower = String(baseURL || '').toLowerCase()
+    if (lower.includes('api.openai.com')) return 'openai'
+    if (lower.includes('anthropic.com')) return 'anthropic'
+    if (lower.includes('generativelanguage.googleapis.com')) return 'gemini'
+    if (lower.includes('deepseek.com')) return 'deepseek'
+    if (lower.includes('openrouter.ai')) return 'openrouter'
+    if (lower.includes('siliconflow.cn')) return 'siliconflow'
+    if (lower.includes('dashscope.aliyuncs.com')) return 'dashscope'
+    if (lower.includes('bigmodel.cn')) return 'zhipu'
+    if (lower.includes('moonshot.cn')) return 'moonshot'
+    if (lower.includes('volces.com')) return 'volcengine'
+    if (lower.includes('11434')) return 'ollama'
+    if (lower.includes('3456')) return 'ccr'
+    return 'openai_compatible'
+  }
+
   function migrateLegacyConnectionDraft(config) {
     const draft = JSON.parse(JSON.stringify(config || {}))
     draft.connectionMode = 'direct'
+    draft.apiProtocol = draft.apiProtocol || 'openai_chat'
+    draft.endpointPath = draft.apiProtocol === 'custom_json' ? '' : (draft.endpointPath || defaultEndpointPath(draft.apiProtocol))
     draft.requestTemplate = draft.requestTemplate || ''
     draft.responseJSONPointer = draft.responseJSONPointer || ''
     draft.authHeader = draft.authHeader || ''
     draft.authPrefix = draft.authPrefix || ''
     draft.extraHeaders = { ...(draft.extraHeaders || {}) }
     legacyMigrationNotice.value = ''
-
-    if (draft.apiProtocol === 'openai_responses') {
-      draft.apiProtocol = 'custom_json'
-      draft.baseURL = joinRequestURL(draft.baseURL, draft.endpointPath || '/responses')
-      draft.endpointPath = ''
-      draft.responseFormat = 'text'
-      draft.requestTemplate = JSON.stringify({ model: '{{model}}', input: '{{responses_input}}', store: false }, null, 2)
-      draft.responseJSONPointer = '/output/0/content/0/text'
-      draft.authHeader = 'Authorization'
-      draft.authPrefix = 'Bearer '
-      legacyMigrationNotice.value = '已将旧 OpenAI Responses 配置转换为自定义模板草稿；保存后改为非流式 JSON。'
-    } else if (draft.apiProtocol === 'anthropic_messages') {
-      draft.apiProtocol = 'custom_json'
-      draft.baseURL = joinRequestURL(draft.baseURL, draft.endpointPath || '/v1/messages')
-      draft.endpointPath = ''
-      draft.responseFormat = 'text'
-      draft.requestTemplate = JSON.stringify({
-        model: '{{model}}', max_tokens: 8192,
-        system: '{{anthropic_system}}', messages: '{{anthropic_messages}}',
-      }, null, 2)
-      draft.responseJSONPointer = '/content/0/text'
-      draft.authHeader = 'x-api-key'
-      draft.authPrefix = ''
-      if (!Object.keys(draft.extraHeaders).some(key => key.toLowerCase() === 'anthropic-version')) {
-        draft.extraHeaders['anthropic-version'] = '2023-06-01'
-      }
-      legacyMigrationNotice.value = '已将旧 Anthropic Messages 配置转换为自定义模板草稿；保存后改为非流式 JSON。'
-    }
     return draft
   }
 
@@ -365,16 +436,26 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
       const profile = result.profile
+      const importedModels = normalizeModelList(profile.models, profile.connection?.model)
       if (asActive) {
         applyConnectionDraft(settings, profile.connection)
+        if (settings.primaryModel) settings.model = settings.primaryModel
+        else settings.primaryModel = settings.model || importedModels[0] || ''
         activeConnectionProfileID.value = profile.id
+        primaryConnectionProfileID.value = profile.id
         backendSnapshot = { ...backendSnapshot, activeConnectionProfileId: profile.id }
       }
       const draftBase = asActive ? settings : tempSettings
       applyConnectionDraft(draftBase, profile.connection)
       applyLegacyConnectionDraft(draftBase)
+      if (asActive && settings.primaryModel) {
+        settings.model = settings.primaryModel
+        tempSettings.primaryModel = settings.primaryModel
+      }
       selectedConnectionProfileID.value = profile.id
       connectionProfileName.value = profile.name || ''
+      connectionProfileProviderID.value = inferProviderID(profile.providerId, profile.connection?.baseURL, profile.connection?.apiProtocol)
+      connectionProfileModels.value = importedModels
       pendingDeleteProfileID.value = ''
       connectionProfileLoaded.value = true
       connectionValidationError.value = ''
@@ -433,6 +514,8 @@ export const useSettingsStore = defineStore('settings', () => {
     profileLoadRequestVersion++
     selectedConnectionProfileID.value = ''
     connectionProfileName.value = ''
+    connectionProfileProviderID.value = 'openai'
+    connectionProfileModels.value = []
     pendingDeleteProfileID.value = ''
     applyConnectionDraft(tempSettings, {
       connectionMode: 'direct', apiKey: '', baseURL: '', apiProtocol: 'openai_chat',
@@ -446,6 +529,97 @@ export const useSettingsStore = defineStore('settings', () => {
     connectionProfileLoaded.value = true
     clearConnectionResults()
     return true
+  }
+
+  function addConnectionProfileModel(modelName) {
+    const value = String(modelName || '').trim()
+    if (!value) return false
+    if (!connectionProfileModels.value.includes(value)) {
+      if (connectionProfileModels.value.length >= 200) {
+        ui.showToast('单条 API 最多保存 200 个模型', 'warning')
+        return false
+      }
+      connectionProfileModels.value = [...connectionProfileModels.value, value]
+    }
+    if (!tempSettings.model) tempSettings.model = value
+    return true
+  }
+
+  function removeConnectionProfileModel(modelName) {
+    const value = String(modelName || '').trim()
+    if (!value) return
+    connectionProfileModels.value = connectionProfileModels.value.filter(item => item !== value)
+    if (tempSettings.model === value) {
+      tempSettings.model = connectionProfileModels.value[0] || ''
+    }
+  }
+
+  function toggleConnectionProfileModel(modelName) {
+    const value = String(modelName || '').trim()
+    if (!value) return
+    if (connectionProfileModels.value.includes(value)) {
+      removeConnectionProfileModel(value)
+    } else {
+      addConnectionProfileModel(value)
+    }
+  }
+
+  function setConnectionProfileModels(models) {
+    connectionProfileModels.value = normalizeModelList(models)
+    if (connectionProfileModels.value.length > 0 && !connectionProfileModels.value.includes(tempSettings.model)) {
+      tempSettings.model = connectionProfileModels.value[0]
+    }
+  }
+
+  function profileModelsFor(profileId) {
+    const profile = connectionProfiles.value.find(item => item.id === profileId)
+    if (!profile) return []
+    return normalizeModelList(profile.models, profile.model)
+  }
+
+  function selectPrimaryProfileForOrchestration(profileId) {
+    primaryConnectionProfileID.value = profileId || ''
+    const models = profileModelsFor(profileId)
+    if (models.length > 0 && !models.includes(tempSettings.primaryModel)) {
+      tempSettings.primaryModel = models[0]
+    } else if (models.length === 0) {
+      tempSettings.primaryModel = ''
+    }
+  }
+
+  function selectSecondaryProfileForOrchestration(profileId) {
+    tempSettings.secondaryConnectionProfileId = profileId || ''
+    if (!profileId) {
+      tempSettings.secondaryModel = ''
+      return
+    }
+    const models = profileModelsFor(profileId)
+    if (models.length === 0) {
+      tempSettings.secondaryModel = ''
+      return
+    }
+    const preferred = profileId === primaryConnectionProfileID.value
+      ? (models.find(m => m !== tempSettings.primaryModel) || models[0])
+      : models[0]
+    tempSettings.secondaryModel = preferred
+  }
+
+  function selectFallbackProfileForOrchestration(profileId) {
+    tempSettings.fallbackConnectionProfileId = profileId || ''
+    if (!profileId) {
+      tempSettings.fallbackModel = ''
+      return
+    }
+    const models = profileModelsFor(profileId)
+    if (models.length === 0) {
+      tempSettings.fallbackModel = ''
+      return
+    }
+    const preferred = models.find(m => !(
+      (profileId === primaryConnectionProfileID.value && m === tempSettings.primaryModel) ||
+      (profileId === tempSettings.secondaryConnectionProfileId && m === tempSettings.secondaryModel)
+    )) || models[0]
+    tempSettings.fallbackModel = preferred
   }
 
   const automaticConnectionProfileName = computed(() => {
@@ -484,6 +658,30 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
       connectionProfiles.value = connectionProfiles.value.filter(item => item.id !== id)
+      if (settings.secondaryConnectionProfileId === id) {
+        settings.secondaryConnectionProfileId = ''
+        settings.secondaryModel = ''
+      }
+      if (settings.fallbackConnectionProfileId === id) {
+        settings.fallbackConnectionProfileId = ''
+        settings.fallbackModel = ''
+      }
+      if (tempSettings.secondaryConnectionProfileId === id) {
+        tempSettings.secondaryConnectionProfileId = ''
+        tempSettings.secondaryModel = ''
+      }
+      if (tempSettings.fallbackConnectionProfileId === id) {
+        tempSettings.fallbackConnectionProfileId = ''
+        tempSettings.fallbackModel = ''
+      }
+      if (backendSnapshot.secondaryConnectionProfileId === id) {
+        backendSnapshot.secondaryConnectionProfileId = ''
+        backendSnapshot.secondaryModel = ''
+      }
+      if (backendSnapshot.fallbackConnectionProfileId === id) {
+        backendSnapshot.fallbackConnectionProfileId = ''
+        backendSnapshot.fallbackModel = ''
+      }
       pendingDeleteProfileID.value = ''
       if (selectedConnectionProfileID.value === id) {
         const active = activeProfileSummary()
@@ -787,7 +985,8 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   function applyConnectionPreset(preset) {
-    const nextURL = preset?.baseURL || ''
+    const nextProtocol = preset?.apiProtocol || 'openai_chat'
+    const nextURL = preset?.baseURL !== undefined ? preset.baseURL : ''
     const currentOrigin = connectionOrigin(tempSettings.baseURL)
     const nextOrigin = connectionOrigin(nextURL)
     let headers
@@ -796,19 +995,32 @@ export const useSettingsStore = defineStore('settings', () => {
     } catch (_) {
       headers = {}
     }
-    if (!currentOrigin || !nextOrigin || currentOrigin !== nextOrigin) {
+    if (nextURL && (!currentOrigin || !nextOrigin || currentOrigin !== nextOrigin)) {
       tempSettings.apiKey = ''
       tempSettings.model = ''
+      connectionProfileModels.value = []
       for (const key of Object.keys(headers)) {
         const lower = key.toLowerCase()
         if (lower === 'authorization' || lower === 'x-api-key' || lower === tempSettings.authHeader.toLowerCase()) delete headers[key]
       }
     }
+    connectionProfileProviderID.value = preset?.id || inferProviderID('', nextURL || tempSettings.baseURL, nextProtocol)
+    if (selectedConnectionProfileID.value === '' && preset?.label && preset.category !== 'custom') {
+      connectionProfileName.value = preset.label
+    }
     tempSettings.connectionMode = 'direct'
-    tempSettings.baseURL = nextURL
-    tempSettings.apiProtocol = preset?.apiProtocol || 'openai_chat'
-    tempSettings.endpointPath = preset?.endpointPath || defaultEndpointPath(tempSettings.apiProtocol)
+    if (nextURL) tempSettings.baseURL = nextURL
+    tempSettings.apiProtocol = nextProtocol
+    tempSettings.endpointPath = preset?.endpointPath ?? defaultEndpointPath(nextProtocol)
     tempSettings.responseFormat = preset?.responseFormat || 'text'
+    if (nextProtocol === 'custom_json') {
+      if (!tempSettings.requestTemplate) tempSettings.requestTemplate = defaultCustomTemplate()
+      if (!tempSettings.responseJSONPointer) tempSettings.responseJSONPointer = '/choices/0/message/content'
+      if (!tempSettings.authHeader) {
+        tempSettings.authHeader = 'Authorization'
+        tempSettings.authPrefix = 'Bearer '
+      }
+    }
     tempSettings.extraHeaders = { ...headers }
     extraHeadersText.value = formatExtraHeaders(headers)
     applyLegacyConnectionDraft(tempSettings)
@@ -818,11 +1030,18 @@ export const useSettingsStore = defineStore('settings', () => {
 
   const applyProviderPreset = applyConnectionPreset
 
-  function buildConfigToSave(sourceSettings, sourceShortcuts, profileID, profileName) {
+  function buildConfigToSave(sourceSettings, sourceShortcuts, profileID, profileName, { skipConnectionUpsert = false, primaryProfileID = '' } = {}) {
     return {
       ...backendSnapshot,
-      connectionProfileId: profileID,
-      connectionProfileName: profileName,
+      ...(skipConnectionUpsert
+        ? {
+            skipConnectionUpsert: true,
+            primaryConnectionProfileId: primaryProfileID || activeConnectionProfileID.value || '',
+          }
+        : {
+            connectionProfileId: profileID,
+            connectionProfileName: profileName,
+          }),
       connectionMode: 'direct',
       apiKey: sourceSettings.apiKey,
       baseURL: sourceSettings.baseURL,
@@ -834,8 +1053,16 @@ export const useSettingsStore = defineStore('settings', () => {
       responseJSONPointer: sourceSettings.responseJSONPointer || '',
       authHeader: sourceSettings.authHeader || '',
       authPrefix: sourceSettings.authPrefix || '',
-      model: sourceSettings.model,
+      model: sourceSettings.primaryModel || sourceSettings.model,
       assistantModel: sourceSettings.assistantModel,
+      routingStrategy: sourceSettings.routingStrategy || 'single',
+      primaryModel: sourceSettings.primaryModel || sourceSettings.model || '',
+      secondaryConnectionProfileId: sourceSettings.secondaryConnectionProfileId || '',
+      secondaryModel: sourceSettings.secondaryConnectionProfileId ? (sourceSettings.secondaryModel || '') : '',
+      fallbackConnectionProfileId: sourceSettings.fallbackConnectionProfileId || '',
+      fallbackModel: sourceSettings.fallbackConnectionProfileId ? (sourceSettings.fallbackModel || '') : '',
+      hedgeDelayMs: Math.min(30000, Math.max(500, Math.round(Number(sourceSettings.hedgeDelayMs) || 3000))),
+      firstTokenTimeoutMs: Math.min(120000, Math.max(3000, Math.round(Number(sourceSettings.firstTokenTimeoutMs) || 15000))),
       prompt: '',
       domainId: sourceSettings.domainId,
       opacity: 1.0 - sourceSettings.transparency,
@@ -853,7 +1080,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function saveConnectionSettings() {
+  async function saveConnectionSettings({ activate = false } = {}) {
     if (!settingsLoaded.value || settingsLoading.value || connectionSaveLoading.value || connectionProfileLoading.value || !connectionProfileLoaded.value) {
       ui.showToast('配置尚未成功加载或正在保存，请稍后重试', 'warning')
       return false
@@ -865,8 +1092,12 @@ export const useSettingsStore = defineStore('settings', () => {
       ui.showToast(connectionValidationError.value, 'warning')
       return false
     }
+    const models = normalizeModelList(connectionProfileModels.value, draft.model)
+    if (!draft.model && models.length > 0) {
+      draft.model = models[0]
+    }
     if (!draft.baseURL || !draft.model) {
-      ui.showToast('请先填写接口地址和模型', 'warning')
+      ui.showToast('请先填写接口地址并至少导入或填写一个模型', 'warning')
       return false
     }
     const version = ++connectionSaveRequestVersion
@@ -882,6 +1113,9 @@ export const useSettingsStore = defineStore('settings', () => {
       const result = await api.saveConnectionSettings({
         id: selectedConnectionProfileID.value,
         name: connectionProfileName.value,
+        providerId: connectionProfileProviderID.value,
+        models,
+        activate,
         connection: draft,
       })
       if (!isCurrent()) return false
@@ -904,30 +1138,41 @@ export const useSettingsStore = defineStore('settings', () => {
         authHeader: draft.authHeader,
         authPrefix: draft.authPrefix,
       }
-      Object.assign(settings, savedConnection)
       Object.assign(tempSettings, JSON.parse(JSON.stringify(savedConnection)))
       extraHeadersText.value = formatExtraHeaders(savedConnection.extraHeaders)
       const summary = JSON.parse(JSON.stringify(result.profile))
-      const existingIndex = connectionProfiles.value.findIndex(profile => profile.id === summary.id)
+      const savedModels = normalizeModelList(summary.models, summary.model || savedConnection.model)
+      summary.models = savedModels
+      connectionProfileModels.value = savedModels
       const nextProfiles = connectionProfiles.value
         .filter(profile => profile.id !== 'legacy-current')
-        .map(profile => ({ ...profile, active: false }))
-      if (existingIndex >= 0) {
-        const replacementIndex = nextProfiles.findIndex(profile => profile.id === summary.id)
-        if (replacementIndex >= 0) nextProfiles[replacementIndex] = { ...summary, active: true }
-        else nextProfiles.push({ ...summary, active: true })
-      } else {
-        nextProfiles.push({ ...summary, active: true })
-      }
+        .map(profile => ({
+          ...profile,
+          active: summary.active ? false : profile.active,
+        }))
+      const replacementIndex = nextProfiles.findIndex(profile => profile.id === summary.id)
+      if (replacementIndex >= 0) nextProfiles[replacementIndex] = { ...summary }
+      else nextProfiles.push({ ...summary })
       connectionProfiles.value = nextProfiles
-      activeConnectionProfileID.value = summary.id
       selectedConnectionProfileID.value = summary.id
       connectionProfileName.value = summary.name
+      connectionProfileProviderID.value = inferProviderID(summary.providerId, savedConnection.baseURL, savedConnection.apiProtocol)
       connectionProfileLoaded.value = true
-      backendSnapshot = { ...backendSnapshot, activeConnectionProfileId: summary.id }
+      if (summary.active) {
+        Object.assign(settings, savedConnection)
+        if (!settings.primaryModel || activeConnectionProfileID.value !== summary.id) {
+          settings.primaryModel = savedConnection.model
+          tempSettings.primaryModel = savedConnection.model
+        } else {
+          settings.model = settings.primaryModel
+        }
+        activeConnectionProfileID.value = summary.id
+        primaryConnectionProfileID.value = summary.id
+        backendSnapshot = { ...backendSnapshot, activeConnectionProfileId: summary.id }
+      }
       legacyMigrationNotice.value = ''
       resetStatus()
-      ui.showToast('API 设置已保存', 'success')
+      ui.showToast(summary.active ? 'API 已保存并同步主连接' : 'API 已保存到仓库（当前主模型未变）', 'success')
       return true
     } catch (_) {
       if (!isCurrent()) return false
@@ -938,22 +1183,101 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  async function saveOrchestrationSettings() {
+    if (!settingsLoaded.value || settingsLoading.value || orchestrationSaveLoading.value) {
+      ui.showToast('配置尚未成功加载或正在保存，请稍后重试', 'warning')
+      return false
+    }
+    if (typeof api.saveOrchestrationSettings !== 'function') {
+      return saveSettings({ close: false })
+    }
+    orchestrationSaveLoading.value = true
+    try {
+      const payload = {
+        primaryConnectionProfileId: primaryConnectionProfileID.value || activeConnectionProfileID.value || '',
+        primaryModel: tempSettings.primaryModel || settings.primaryModel || settings.model || '',
+        secondaryConnectionProfileId: tempSettings.secondaryConnectionProfileId || '',
+        secondaryModel: tempSettings.secondaryConnectionProfileId ? (tempSettings.secondaryModel || '') : '',
+        fallbackConnectionProfileId: tempSettings.fallbackConnectionProfileId || '',
+        fallbackModel: tempSettings.fallbackConnectionProfileId ? (tempSettings.fallbackModel || '') : '',
+        routingStrategy: tempSettings.routingStrategy || 'single',
+        hedgeDelayMs: Math.min(30000, Math.max(500, Math.round(Number(tempSettings.hedgeDelayMs) || 3000))),
+        firstTokenTimeoutMs: Math.min(120000, Math.max(3000, Math.round(Number(tempSettings.firstTokenTimeoutMs) || 15000))),
+      }
+      const result = await api.saveOrchestrationSettings(payload)
+      if (!result?.success || result?.error) {
+        ui.showToast(result?.error?.message || '模式编排保存失败，原配置未修改', 'error')
+        return false
+      }
+      const nextPrimaryId = result.routing?.primaryConnectionProfileId || payload.primaryConnectionProfileId
+      const nextPrimaryModel = result.routing?.primaryModel || payload.primaryModel
+      activeConnectionProfileID.value = nextPrimaryId
+      primaryConnectionProfileID.value = nextPrimaryId
+      settings.model = nextPrimaryModel
+      settings.primaryModel = nextPrimaryModel
+      tempSettings.primaryModel = nextPrimaryModel
+      settings.routingStrategy = payload.routingStrategy
+      settings.secondaryConnectionProfileId = payload.secondaryConnectionProfileId
+      settings.secondaryModel = payload.secondaryModel
+      settings.fallbackConnectionProfileId = payload.fallbackConnectionProfileId
+      settings.fallbackModel = payload.fallbackModel
+      settings.hedgeDelayMs = payload.hedgeDelayMs
+      settings.firstTokenTimeoutMs = payload.firstTokenTimeoutMs
+      if (result.connection?.baseURL) {
+        settings.baseURL = result.connection.baseURL
+      }
+      connectionProfiles.value = connectionProfiles.value.map(profile => ({
+        ...profile,
+        active: profile.id === nextPrimaryId,
+      }))
+      backendSnapshot = {
+        ...backendSnapshot,
+        activeConnectionProfileId: nextPrimaryId,
+        routingStrategy: payload.routingStrategy,
+        primaryModel: nextPrimaryModel,
+        secondaryConnectionProfileId: payload.secondaryConnectionProfileId,
+        secondaryModel: payload.secondaryModel,
+        fallbackConnectionProfileId: payload.fallbackConnectionProfileId,
+        fallbackModel: payload.fallbackModel,
+        hedgeDelayMs: payload.hedgeDelayMs,
+        firstTokenTimeoutMs: payload.firstTokenTimeoutMs,
+      }
+      resetStatus()
+      ui.showToast('模式编排已保存并生效', 'success')
+      return true
+    } catch (_) {
+      ui.showToast('模式编排保存失败，请检查应用状态后重试', 'error')
+      return false
+    } finally {
+      orchestrationSaveLoading.value = false
+    }
+  }
+
   async function saveSettings({ close = true } = {}) {
     if (!settingsLoaded.value || settingsLoading.value || connectionProfileLoading.value || !connectionProfileLoaded.value) {
       ui.showToast('配置尚未成功加载，请先重新读取，未保存任何默认空值', 'warning')
       return false
     }
-    let connection
-    try {
-      connection = connectionDraft()
-    } catch (_) {
-      ui.showToast(connectionValidationError.value, 'warning')
-      return false
-    }
+    const hasFormalProfiles = connectionProfiles.value.some(profile => profile.id !== 'legacy-current')
     const draft = JSON.parse(JSON.stringify(tempSettings))
-    Object.assign(draft, connection)
+    let payload
     const draftShortcuts = JSON.parse(JSON.stringify(tempShortcuts))
-    const payload = buildConfigToSave(draft, draftShortcuts, selectedConnectionProfileID.value, connectionProfileName.value)
+    if (hasFormalProfiles) {
+      payload = buildConfigToSave(draft, draftShortcuts, activeConnectionProfileID.value, '', {
+        skipConnectionUpsert: true,
+        primaryProfileID: primaryConnectionProfileID.value || activeConnectionProfileID.value,
+      })
+    } else {
+      let connection
+      try {
+        connection = connectionDraft()
+      } catch (_) {
+        ui.showToast(connectionValidationError.value, 'warning')
+        return false
+      }
+      Object.assign(draft, connection)
+      payload = buildConfigToSave(draft, draftShortcuts, selectedConnectionProfileID.value, connectionProfileName.value)
+    }
     try {
       const err = await api.syncSettings(JSON.stringify(payload))
       if (err) {
@@ -961,13 +1285,34 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
       const safeSnapshot = { ...payload }
-      for (const key of ['connectionProfileId', 'connectionProfileName', 'apiKey', 'baseURL', 'connectionMode', 'apiProtocol', 'endpointPath', 'extraHeaders', 'responseFormat', 'requestTemplate', 'responseJSONPointer', 'authHeader', 'authPrefix', 'model']) {
+      for (const key of ['skipConnectionUpsert', 'primaryConnectionProfileId', 'connectionProfileId', 'connectionProfileName', 'apiKey', 'baseURL', 'connectionMode', 'apiProtocol', 'endpointPath', 'extraHeaders', 'responseFormat', 'requestTemplate', 'responseJSONPointer', 'authHeader', 'authPrefix', 'model']) {
         delete safeSnapshot[key]
       }
       backendSnapshot = safeSnapshot
       Object.assign(shortcuts, draftShortcuts)
-      Object.assign(settings, draft)
-      const profilesReloaded = await loadConnectionProfilesForSettings('')
+      Object.assign(settings, {
+        assistantModel: draft.assistantModel,
+        routingStrategy: draft.routingStrategy,
+        primaryModel: draft.primaryModel || settings.primaryModel,
+        secondaryConnectionProfileId: draft.secondaryConnectionProfileId,
+        secondaryModel: draft.secondaryModel,
+        fallbackConnectionProfileId: draft.fallbackConnectionProfileId,
+        fallbackModel: draft.fallbackModel,
+        hedgeDelayMs: draft.hedgeDelayMs,
+        firstTokenTimeoutMs: draft.firstTokenTimeoutMs,
+        domainId: draft.domainId,
+        transparency: draft.transparency,
+        keepContext: draft.keepContext,
+        outputMode: draft.outputMode,
+        screenshotMode: draft.screenshotMode,
+        compressionQuality: draft.compressionQuality,
+        sharpening: draft.sharpening,
+        grayscale: draft.grayscale,
+        noCompression: draft.noCompression,
+        resumePath: draft.resumePath,
+        resumeContent: draft.resumeContent,
+      })
+      const profilesReloaded = await loadConnectionProfilesForSettings(primaryConnectionProfileID.value || '')
       if (!profilesReloaded) {
         settingsLoaded.value = false
         settingsLoadError.value = '设置已保存，但连接记录重新读取失败，请重新打开设置。'
@@ -1023,9 +1368,12 @@ export const useSettingsStore = defineStore('settings', () => {
   function resetTempSettings() {
     Object.assign(tempSettings, JSON.parse(JSON.stringify(settings)))
     applyLegacyConnectionDraft(settings)
+    primaryConnectionProfileID.value = activeConnectionProfileID.value
     selectedConnectionProfileID.value = activeConnectionProfileID.value
     const active = activeProfileSummary()
     connectionProfileName.value = active?.id === 'legacy-current' ? '' : (active?.name || '')
+    connectionProfileProviderID.value = inferProviderID(active?.providerId, settings.baseURL, settings.apiProtocol)
+    connectionProfileModels.value = normalizeModelList(active?.models, settings.model)
     pendingDeleteProfileID.value = ''
     connectionProfileLoaded.value = settingsLoaded.value
     connectionValidationError.value = ''
@@ -1093,25 +1441,58 @@ export const useSettingsStore = defineStore('settings', () => {
     return loadConnectionProfilesForSettings(activeConnectionProfileID.value)
   }
 
+  function applyRoutingModeEvent(event) {
+    if (!event || typeof event !== 'object') return
+    const next = event.strategy || 'single'
+    settings.routingStrategy = next
+    tempSettings.routingStrategy = next
+    backendSnapshot = { ...backendSnapshot, routingStrategy: next }
+    if (event.primaryConnectionProfileId) {
+      activeConnectionProfileID.value = event.primaryConnectionProfileId
+      primaryConnectionProfileID.value = event.primaryConnectionProfileId
+    }
+    if (event.primaryModel) {
+      settings.model = event.primaryModel
+      settings.primaryModel = event.primaryModel
+      tempSettings.primaryModel = event.primaryModel
+    }
+  }
+
+  async function cycleRoutingMode() {
+    if (typeof api.cycleRoutingMode !== 'function') return false
+    try {
+      await api.cycleRoutingMode()
+      return true
+    } catch (_) {
+      ui.showToast('切换模型模式失败，请检查应用状态', 'error')
+      return false
+    }
+  }
+
   return {
     settings, tempSettings, settingsLoaded, settingsLoading, settingsLoadError,
-    extraHeadersText, connectionValidationError, connectionSaveLoading,
+    extraHeadersText, connectionValidationError, connectionSaveLoading, orchestrationSaveLoading,
     legacyMigrationNotice, isCustomTemplateMode, canRefreshModelCatalog, defaultCustomTemplate,
-    connectionProfiles, activeConnectionProfileID, selectedConnectionProfileID,
-    connectionProfileName, connectionProfileLoading, connectionProfileLoaded,
+    connectionProfiles, activeConnectionProfileID, primaryConnectionProfileID, selectedConnectionProfileID,
+    connectionProfileName, connectionProfileProviderID, connectionProfileModels,
+    connectionProfileLoading, connectionProfileLoaded,
     pendingDeleteProfileID, automaticConnectionProfileName,
+    routingModeOptions, routingStrategyLabel, routingStrategyShortLabel,
     shortcuts, tempShortcuts,
     domainCategories,
     resumeRawContent, isResumeParsing,
     isMacOS,
     recordingAction, recordingText, shortcutActions, shortcutDisplayName,
-    maskedKey, solveShortcut, sendShortcut, fastSendShortcut, cancelSolveShortcut, deleteShortcut, toggleShortcut,
+    maskedKey, solveShortcut, sendShortcut, fastSendShortcut, cancelSolveShortcut, deleteShortcut, toggleShortcut, cycleRoutingShortcut,
     statusText, statusIcon, resetStatus,
     loadSettings, fetchModels, refreshModels, ensureCCRModelCatalog, testConnection,
     testTextConnection, testVisionConnection, applyProviderPreset, applyConnectionPreset,
     selectConnectionProfile, beginNewConnectionProfile, reloadConnectionProfiles,
+    addConnectionProfileModel, removeConnectionProfileModel, toggleConnectionProfileModel, setConnectionProfileModels,
+    selectPrimaryProfileForOrchestration, selectSecondaryProfileForOrchestration, selectFallbackProfileForOrchestration,
     requestDeleteConnectionProfile, cancelDeleteConnectionProfile, confirmDeleteConnectionProfile,
-    saveConnectionSettings, saveSettings, saveSettingsSilent, openSettings, closeSettings, resetTempSettings,
+    saveConnectionSettings, saveOrchestrationSettings, saveSettings, saveSettingsSilent, openSettings, closeSettings, resetTempSettings,
+    applyRoutingModeEvent, cycleRoutingMode,
     recordKey, selectResume, clearResume, parseResume,
     applyTransparency,
   }

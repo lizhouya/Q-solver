@@ -82,6 +82,9 @@ export const api = {
   getConnectionProfile: (id) => callApp('GetConnectionProfile', id),
   saveConnectionSettings: (connection) => callApp('SaveConnectionSettings', connection),
   deleteConnectionProfile: (id) => callApp('DeleteConnectionProfile', id),
+  saveOrchestrationSettings: (orchestration) => callApp('SaveOrchestrationSettings', orchestration),
+  cycleRoutingMode: () => callApp('CycleRoutingMode'),
+  setRoutingMode: (strategy) => callApp('SetRoutingMode', strategy),
   // 旧 binding 保留给旧前端或回滚版本；新设置页只调用结构化接口。
   getModels: (apiKey, baseURL) => callApp('GetModelsForConnection', apiKey, baseURL),
   testConnection: (apiKey, baseURL, model) => callApp('TestConnectionForConnection', apiKey, baseURL, model),

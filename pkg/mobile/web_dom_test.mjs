@@ -527,3 +527,47 @@ diagnosticSource.emit('message', snapshot('cancel-session', 1, 12, '', 0, '', {
 assert.match(elements.get('error-text').innerHTML, /桌面端重试本题/)
 assert.equal(elements.get('error-text').innerHTML.includes('<button'), false)
 console.log('Mobile error diagnostics DOM regression tests passed')
+
+// Change 044：同步端双语对照卡片、流式单边、XSS 转义、表格滚动容器与多设备响应式样式。
+assert.match(html, /container-type:\s*inline-size/, '同步端答案区必须启用容器查询')
+assert.match(html, /@container\s+mobile-answer\s*\(min-width:\s*540px\)/, '同步端宽显示区必须支持左右双语并排卡片')
+assert.match(html, /@media\s*\(min-width:\s*680px\)/, '同步端必须提供不依赖容器查询的宽屏左右双栏回退')
+assert.match(html, /@media\s*\(max-width:\s*599px\)/, '同步端必须包含手机竖屏紧凑排版断点')
+assert.match(html, /id="theme-toggle"/, '同步端必须支持浅色/深色主题切换以对齐本地卡片观感')
+
+const mobileBilingualCompact = context.renderMarkdown([
+  '**EN:** Personally, I prefer focusing without music when I study.',
+  '**ZH:** 就我个人而言，学习时我更喜欢不听音乐。',
+].join('\r\n'))
+assert.equal((mobileBilingualCompact.match(/data-bilingual="pair"/g) || []).length, 1, '同步端应将 CRLF 紧邻 EN/ZH 行组合为双语卡片')
+assert.match(mobileBilingualCompact, /class="bilingual-col bilingual-en" lang="en"/)
+assert.match(mobileBilingualCompact, /class="bilingual-col bilingual-zh" lang="zh-CN"/)
+
+const mobileBilingualSpaced = context.renderMarkdown([
+  '- **English：** Soft music helps me relax.',
+  '',
+  '',
+  '- **中文：** 轻音乐能帮我放松。',
+].join('\n'))
+assert.equal((mobileBilingualSpaced.match(/data-bilingual="pair"/g) || []).length, 1, '同步端应支持列表前缀与多空行分隔的变体标签双语卡片')
+
+const mobileQuoteCard = context.renderMarkdown([
+  '> **当前分段题型**：英语口语问答',
+  '> **作答要求**：四六级自然双语分段。',
+].join('\n'))
+assert.equal((mobileQuoteCard.match(/<blockquote>/g) || []).length, 1, '连续两行题型引用应合并为一个整体提示卡片')
+
+const mobileBilingualSingle = context.renderMarkdown('**EN:** Studying in silence helps me concentrate.')
+assert.equal((mobileBilingualSingle.match(/data-bilingual="single"/g) || []).length, 1, '同步端流式单边 EN 应渲染为单边双语卡片')
+
+const mobileBilingualXss = context.renderMarkdown('**EN:** <img src=x onerror=alert(1)>\n**ZH:** <script>alert(2)</script>')
+assert.doesNotMatch(mobileBilingualXss, /<img|<script/i, '同步端双语卡片必须转义 HTML，防止 XSS')
+
+const mobileTableHtml = context.renderMarkdown([
+  '## 最终答案汇总',
+  '| 题号 | 题型 | 可填写答案 |',
+  '|---|---|---|',
+  '| 1 | 简答 | Personally, I prefer studying without music. |',
+].join('\n'))
+assert.equal((mobileTableHtml.match(/<div class="md-table-wrap"><table>/g) || []).length, 1, '同步端表格应包裹横向滚动容器')
+console.log('Mobile bilingual adaptive layout regression tests passed')

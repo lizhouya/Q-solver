@@ -61,7 +61,16 @@
           {{ solution.currentHistoryItem.contextWarning }}
         </div>
         <div v-if="solution.currentHistoryItem" class="session-heading">
-          <strong>{{ solution.currentHistoryItem.name || '解题会话' }}</strong>
+          <div class="session-heading-main">
+            <strong>{{ solution.currentHistoryItem.name || '解题会话' }}</strong>
+            <span
+              v-if="activeSegmentQuestionType"
+              class="segment-type-badge"
+              :title="activeSegmentQuestionType.guidance ? `当前分段题型记忆：${activeSegmentQuestionType.typeName}\n作答要求：${activeSegmentQuestionType.guidance}` : `当前分段题型记忆：${activeSegmentQuestionType.typeName}`"
+            >
+              题型记忆：{{ activeSegmentQuestionType.typeName }}
+            </span>
+          </div>
           <span>{{ solution.currentHistoryItem.isWritable ? '后台当前分段' : '只读查看' }}</span>
         </div>
         <template v-for="(round, idx) in solution.currentRounds" :key="round.recordId || round.localId || idx">
@@ -160,6 +169,7 @@ import ThinkingBlock from './ThinkingBlock.vue'
 import ActionBar from './ActionBar.vue'
 import RoundScreenshots from './RoundScreenshots.vue'
 import SolveControls from './SolveControls.vue'
+import { extractActiveQuestionType } from '../utils/bilingual-markdown'
 
 const solution = useSolutionStore()
 const settingsStore = useSettingsStore()
@@ -167,6 +177,7 @@ const ui = useUIStore()
 
 const isHistoryCollapsed = ref(false)
 const activeRound = computed(() => solution.currentRounds?.[0] || null)
+const activeSegmentQuestionType = computed(() => extractActiveQuestionType(solution.currentHistoryItem?.rounds))
 
 function isRoundRunning(round, idx) {
   return solution.isViewingStreamTarget &&
@@ -317,10 +328,47 @@ const hasAnyContent = computed(() => {
   flex: 1;
   overflow-y: auto;
   padding: var(--sp-5);
+  container-type: inline-size;
+  container-name: answer-pane;
+}
+@media (max-width: 720px) {
+  .main-interface {
+    gap: var(--sp-2);
+    padding: 0 var(--sp-1-5) var(--sp-1-5);
+  }
+  .left-panel:not(.collapsed) {
+    width: 164px;
+  }
+  .content-area {
+    padding: var(--sp-3);
+  }
+}
+@media (max-width: 520px) {
+  .content-area {
+    padding: var(--sp-2-5);
+  }
+  .ai-response {
+    font-size: var(--text-sm);
+    line-height: var(--leading-relaxed);
+  }
 }
 .context-warning { margin-bottom: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--warning-border); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--color-warning); font-size: var(--text-sm); }
-.session-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-4); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
-.session-heading span { color: var(--text-muted); font-size: var(--text-xs); }
+.session-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-4); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
+.session-heading-main { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
+.session-heading > span { color: var(--text-muted); font-size: var(--text-xs); }
+.segment-type-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--accent-muted);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-hover);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+}
 
 /* Text shadow for high transparency readability */
 .ai-response,

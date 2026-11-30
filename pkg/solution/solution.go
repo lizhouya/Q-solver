@@ -22,9 +22,10 @@ type Callbacks struct {
 }
 
 type Request struct {
-	Config           config.Config
-	Screenshots      []string
-	NumberingContext answersummary.NumberingContext
+	Config              config.Config
+	Screenshots         []string
+	NumberingContext    answersummary.NumberingContext
+	QuestionTypeContext answersummary.QuestionTypeContext
 }
 
 // ConversationTurn is one retained user/assistant exchange. System messages are
@@ -117,12 +118,19 @@ func (s *Solver) Solve(ctx context.Context, req Request, cb Callbacks) bool {
 	systemPrompt := buildSystemPrompt(req.Config)
 	logger.Printf("system 提示词长度: %d", len(systemPrompt))
 
+	questionTypeContext := answersummary.FormatQuestionTypeContext(req.QuestionTypeContext)
 	numberingContext := answersummary.FormatNumberingContext(req.NumberingContext)
 	partCapacity := len(req.Screenshots)
+	if questionTypeContext != "" {
+		partCapacity++
+	}
 	if numberingContext != "" {
 		partCapacity++
 	}
 	userParts := make([]llm.ContentPart, 0, partCapacity)
+	if questionTypeContext != "" {
+		userParts = append(userParts, llm.TextPart(questionTypeContext))
+	}
 	if numberingContext != "" {
 		userParts = append(userParts, llm.TextPart(numberingContext))
 	}

@@ -75,19 +75,20 @@ type ExportSnapshot struct {
 }
 
 type Record struct {
-	ID                 string                    `json:"id"`
-	CreatedAt          time.Time                 `json:"createdAt"`
-	Images             []string                  `json:"images"`
-	Model              string                    `json:"model"`
-	Scene              string                    `json:"scene"`
-	Answer             string                    `json:"answer"`
-	AnswerItems        []answersummary.Item      `json:"answerItems,omitempty"`
-	Status             string                    `json:"status"`
-	Questions          []Question                `json:"questions,omitempty"`
-	OrganizeError      string                    `json:"organizeError,omitempty"`
-	OrganizeFailure    *OrganizeFailure          `json:"organizeFailure,omitempty"`
-	MetadataSuggestion *SourceMetadataSuggestion `json:"metadataSuggestion,omitempty"`
-	KeepContext        *bool                     `json:"keepContext,omitempty"`
+	ID                 string                             `json:"id"`
+	CreatedAt          time.Time                          `json:"createdAt"`
+	Images             []string                           `json:"images"`
+	Model              string                             `json:"model"`
+	Scene              string                             `json:"scene"`
+	Answer             string                             `json:"answer"`
+	AnswerItems        []answersummary.Item               `json:"answerItems,omitempty"`
+	QuestionType       *answersummary.QuestionTypeContext `json:"questionType,omitempty"`
+	Status             string                             `json:"status"`
+	Questions          []Question                         `json:"questions,omitempty"`
+	OrganizeError      string                             `json:"organizeError,omitempty"`
+	OrganizeFailure    *OrganizeFailure                   `json:"organizeFailure,omitempty"`
+	MetadataSuggestion *SourceMetadataSuggestion          `json:"metadataSuggestion,omitempty"`
+	KeepContext        *bool                              `json:"keepContext,omitempty"`
 }
 
 type Session struct {

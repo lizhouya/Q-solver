@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"Q-Solver/pkg/config"
 	"Q-Solver/pkg/llm"
+	"Q-Solver/pkg/mobile"
 	"Q-Solver/pkg/questionbank"
 	"Q-Solver/pkg/solution"
 )
@@ -352,4 +354,94 @@ func TestContinueQuestionBankSessionRollsBackSolverWhenStoreRejects(t *testing.T
 		t.Fatalf("Store 拒绝后引用账本变化: %+v", a.conversationRefs)
 	}
 	_ = targetRecord
+}
+
+func TestContinueQuestionBankSessionEchoesLatestCompletedAnswerToMobile(t *testing.T) {
+	a, store, image := archiveApp(t)
+	a.solver = solution.NewSolver(nil)
+	a.configManager = configuredSolveManager(t)
+	if err := a.configManager.Patch(func(cfg *config.Config) {
+		cfg.OutputMode = "dual"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bridge, err := mobile.NewBridge(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mobileBridge = bridge
+	bridge.Publish("solution", "旧分段残留答案")
+
+	// 分段 1：两条已完成答案 + 一条失败记录（应回显最后一条已完成答案）
+	completedRecord(t, store, image, "**EN:** First answer.\n**ZH:** 第一条答案。")
+	latestAnswer := strings.Join([]string{
+		"**EN:** Studying abroad brings both opportunities and challenges.",
+		"**ZH:** 出国留学既带来机会也伴随挑战。",
+		"",
+		"## 最终答案汇总",
+		"| 题号 | 题型 | 可填写答案 |",
+		"|---|---|---|",
+		"| 1 | 简答 | Studying abroad brings both opportunities and challenges. |",
+	}, "\n")
+	completedRecord(t, store, image, latestAnswer)
+	failedID, err := store.Begin([]string{image}, "old-model", "old-scene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Finish(failedID, "", questionbank.Failed); err != nil {
+		t.Fatal(err)
+	}
+	seg1, _ := store.Snapshot()
+	if err = store.End(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 分段 2：无已完成答案（仅一条失败记录）
+	emptySegRecID, err := store.Begin([]string{image}, "old-model", "old-scene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Finish(emptySegRecID, "", questionbank.Failed); err != nil {
+		t.Fatal(err)
+	}
+	seg2, _ := store.Snapshot()
+	if err = store.End(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 继续分段 1：同步端应自动回显最新一条已完成答案与结构化复制项
+	if _, err = a.ContinueQuestionBankSession(seg1.ID); err != nil {
+		t.Fatalf("ContinueQuestionBankSession(seg1) failed: %v", err)
+	}
+	state1 := bridge.GetState()
+	if state1.Status != mobile.StatusDone || state1.Payload.Answer != latestAnswer {
+		t.Fatalf("继续分段 1 后同步端未回显最新已完成答案: status=%q answer=%q", state1.Status, state1.Payload.Answer)
+	}
+	if len(state1.Payload.AnswerItems) != 1 || state1.Payload.AnswerCopyText != "Studying abroad brings both opportunities and challenges." {
+		t.Fatalf("继续分段 1 后同步端未同步可复制答案项: items=%+v copy=%q", state1.Payload.AnswerItems, state1.Payload.AnswerCopyText)
+	}
+
+	// 2. 继续无已完成答案的分段 2：同步端应复位为空白待命，不残留分段 1 答案
+	if _, err = a.ContinueQuestionBankSession(seg2.ID); err != nil {
+		t.Fatalf("ContinueQuestionBankSession(seg2) failed: %v", err)
+	}
+	state2 := bridge.GetState()
+	if state2.Status != mobile.StatusIdle || state2.Payload.Answer != "" {
+		t.Fatalf("继续无已完成答案分段后同步端应清空复位: status=%q answer=%q", state2.Status, state2.Payload.Answer)
+	}
+
+	// 3. desktop 独占模式下继续分段 1：不向同步端推送
+	if err = a.configManager.Patch(func(cfg *config.Config) {
+		cfg.OutputMode = "desktop"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ContinueQuestionBankSession(seg1.ID); err != nil {
+		t.Fatalf("desktop 模式 ContinueQuestionBankSession(seg1) failed: %v", err)
+	}
+	state3 := bridge.GetState()
+	if state3.Status != mobile.StatusIdle || state3.Payload.Answer != "" {
+		t.Fatalf("desktop 模式下继续分段不应推送同步端: status=%q answer=%q", state3.Status, state3.Payload.Answer)
+	}
 }

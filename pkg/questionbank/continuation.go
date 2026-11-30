@@ -260,9 +260,15 @@ func (s *Store) FinishWithConversationResult(recordID, answerText string, items 
 	record.Status = status
 	if status == Completed {
 		record.AnswerItems = cloneAnswerItems(items)
+		if qt, ok := answersummary.ParseQuestionTypeContext(answerText); ok {
+			record.QuestionType = &qt
+		} else {
+			record.QuestionType = nil
+		}
 		working.Conversation = cloneConversationSnapshot(snapshot)
 	} else {
 		record.AnswerItems = nil
+		record.QuestionType = nil
 	}
 	base := s.currentBase
 	if base == "" {
@@ -325,6 +331,43 @@ func (s *Store) CurrentNumberingContext(excludeRecordID string) answersummary.Nu
 		ctx.SuggestedNextLabel = nextDecimalLabel(labels[len(labels)-1])
 	}
 	return ctx
+}
+
+// CurrentQuestionTypeContext returns the latest active question-type direction
+// declared within the current segment before excludeRecordID. Different
+// segments never share question-type context.
+func (s *Store) CurrentQuestionTypeContext(excludeRecordID string) answersummary.QuestionTypeContext {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.current == nil {
+		return answersummary.QuestionTypeContext{}
+	}
+	limit := len(s.current.Records)
+	if excludeRecordID != "" {
+		for i := range s.current.Records {
+			if s.current.Records[i].ID == excludeRecordID {
+				limit = i
+				break
+			}
+		}
+	}
+
+	var latest answersummary.QuestionTypeContext
+	for i := 0; i < limit; i++ {
+		record := s.current.Records[i]
+		if record.Status != Completed {
+			continue
+		}
+		if record.QuestionType != nil && !record.QuestionType.IsEmpty() {
+			latest = *record.QuestionType
+			continue
+		}
+		if parsed, ok := answersummary.ParseQuestionTypeContext(record.Answer); ok {
+			latest = parsed
+		}
+	}
+	return latest
 }
 
 func recentUniqueNumberingLabels(labels []string) []string {

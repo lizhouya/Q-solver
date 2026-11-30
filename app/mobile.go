@@ -6,8 +6,10 @@ import (
 	"Q-Solver/pkg/llm"
 	"Q-Solver/pkg/logger"
 	"Q-Solver/pkg/mobile"
+	"Q-Solver/pkg/questionbank"
 	"Q-Solver/pkg/shortcut"
 	"errors"
+	"strings"
 )
 
 type DesktopSolveEvent struct {
@@ -73,6 +75,7 @@ var mobileShortcutHintDefinitions = []mobileShortcutHintDefinition{
 	{label: "向下滚动", actions: []string{"scroll_down"}},
 	{label: "清空同步端", actions: []string{"clear_mobile_display"}},
 	{label: "开始下一套", actions: []string{"start_next_exam"}},
+	{label: "切换模型模式", actions: []string{"cycle_routing_mode"}},
 }
 
 // mobileShortcutHints 从快捷键配置提取手机端展示数据。
@@ -132,6 +135,31 @@ func (a *App) syncMobileScreenshotState(count int) {
 func (a *App) resetMobileBusinessDisplay() {
 	if bridge := a.mobileBridgeForUse(); bridge != nil {
 		bridge.Reset()
+	}
+}
+
+// syncMobileContinuationDisplay 在继续历史分段成功后，向启用中的同步端清空旧分段画面，
+// 并自动回显目标分段中最新一条已完成记录的答案与结构化复制项。
+func (a *App) syncMobileContinuationDisplay(detail QuestionBankSessionDetail) {
+	decision := decideRoute(a.mobileOutputMode(), a.mobileOutputEnabled())
+	if !decision.needMobile {
+		return
+	}
+	bridge := a.mobileBridgeForUse()
+	if bridge == nil {
+		return
+	}
+	bridge.Reset()
+	for i := len(detail.Records) - 1; i >= 0; i-- {
+		record := detail.Records[i]
+		if record.Status != questionbank.Completed || strings.TrimSpace(record.Answer) == "" {
+			continue
+		}
+		bridge.Publish("solution", record.Answer, answersummary.Result{
+			Items:    record.AnswerItems,
+			CopyText: record.AnswerCopyText,
+		})
+		return
 	}
 }
 

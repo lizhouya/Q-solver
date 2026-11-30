@@ -51,6 +51,12 @@
 | `041` | choice-option-consistency（选择题字母与选项文本一致性） | 已完成 / 普通自动验证与用户模型复验通过 / race BLOCKED 已披露 / 功能提交 `ac8af04` / 双提交与分支推送完成 / rc.4 Release 失败 / 待 rc.5 | 2026-11-12 | `041-choice-option-consistency/` |
 | `042` | v1.1.0-rc.4-release（rc.4 预发布上线） | 进行中 / Tag 已推送 / Windows PASS / macOS arm64 回归 FAIL / Intel CANCELLED / Release 未创建 / 转 Change 043 | 2026-11-12 | `042-v1.1.0-rc.4-release/` |
 | `043` | cross-platform-test-config-isolation（跨平台测试配置隔离） | 进行中 / 本地普通门禁与 Windows CI PASS / macOS runner BLOCKED / 功能 `532c828` / 治理 `8734b3e` / rc.5 Tag 已推送但 Release 未创建 / 待用户决定发布范围 | 2026-11-12 | `043-cross-platform-test-config-isolation/` |
+| `044` | bilingual-adaptive-layout（英文题双语回答与多端自适应排版） | 普通自动验证通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-28 | `044-bilingual-adaptive-layout/` |
+| `045` | segment-question-type-context（分段级题型记忆与自适应答题） | 普通自动验证通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-28 | `045-segment-question-type-context/` |
+| `046` | mobile-continue-echo（继续分段时同步端自动回显最新答案） | 普通自动验证通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `046-mobile-continue-echo/` |
+| `047` | multi-model-routing（多模型双子界面编排、双路竞速回退与快捷键轮换） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `047-multi-model-routing/` |
+| `048` | api-orchestration-rebuild（双子界面自选厂商、多模型 API 仓库与二级联动编排重建） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `048-api-orchestration-rebuild/` |
+| `049` | ccswitch-api-flow（参考 CC-Switch 重构创建 API 三步引导流程） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `049-ccswitch-api-flow/` |
 
 > `030` 由用户在阶段二任务中显式指定；`029` 后续按最小未用编号分配给构建产物生命周期治理。
 

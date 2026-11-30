@@ -57,6 +57,11 @@
 | `047` | multi-model-routing（多模型双子界面编排、双路竞速回退与快捷键轮换） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `047-multi-model-routing/` |
 | `048` | api-orchestration-rebuild（双子界面自选厂商、多模型 API 仓库与二级联动编排重建） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `048-api-orchestration-rebuild/` |
 | `049` | ccswitch-api-flow（参考 CC-Switch 重构创建 API 三步引导流程） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-29 | `049-ccswitch-api-flow/` |
+| `050` | questionbank-ux-and-routing（题库无 Key/多模型并发整理、面板直接导出与重命名删除） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `050-questionbank-ux-and-routing/` |
+| `051` | exam-segment-and-history-preview（套题分段管理闭环、切换下一分段与历史卡片预览统一） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `051-exam-segment-and-history-preview/` |
+| `052` | unified-exam-naming-and-export-ux（套题命名全流程复用与导出弹窗极简化重构） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `052-unified-exam-naming-and-export-ux/` |
+| `053` | round-delete-and-screenshot-lightbox（历史轮次单条删减编辑与截图放大预览灯箱） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `053-round-delete-and-screenshot-lightbox/` |
+| `054` | screenshot-click-zoom-and-segment-bar（截图点击直放大与轮次/分段操作栏职责分离） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `054-screenshot-click-zoom-and-segment-bar/` |
 
 > `030` 由用户在阶段二任务中显式指定；`029` 后续按最小未用编号分配给构建产物生命周期治理。
 

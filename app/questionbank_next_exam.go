@@ -9,6 +9,7 @@ import (
 
 type StartNextExamResult struct {
 	SessionID              string `json:"sessionId"`
+	NewSessionID           string `json:"newSessionId,omitempty"`
 	PreviousState          string `json:"previousState"`
 	SessionState           string `json:"sessionState"`
 	Sealed                 bool   `json:"sealed"`
@@ -84,11 +85,8 @@ func (a *App) startNextExamLocked(meta questionbank.NextSegmentMeta) (StartNextE
 		return StartNextExamResult{}, fmt.Errorf("分段名称、单位、出题方和题型最多 120 字")
 	}
 
-	sealed, err := b.store.SealCurrentForNext()
+	sealed, created, err := b.store.PrepareNextSegmentWithMeta(meta)
 	if err != nil {
-		return StartNextExamResult{}, err
-	}
-	if err := b.store.SetNextSegmentMeta(meta); err != nil {
 		return StartNextExamResult{}, err
 	}
 
@@ -102,25 +100,33 @@ func (a *App) startNextExamLocked(meta questionbank.NextSegmentMeta) (StartNextE
 	clearedScreenshots := len(a.screenshotBuffer)
 	a.screenshotBuffer = nil
 
-	presetLabel := strings.TrimSpace(meta.Name)
-	if presetLabel == "" {
-		parts := make([]string, 0, 2)
-		if c := strings.TrimSpace(meta.Company); c != "" {
-			parts = append(parts, c)
+	newSessionID := ""
+	if created != nil {
+		newSessionID = created.ID
+		b.lastExport = questionbank.ExportResult{}
+		presetLabel := strings.TrimSpace(created.Name)
+		if presetLabel == "" {
+			parts := make([]string, 0, 2)
+			if c := strings.TrimSpace(created.Company); c != "" {
+				parts = append(parts, c)
+			}
+			if t := strings.TrimSpace(created.Type); t != "" && t != "综合" {
+				parts = append(parts, t)
+			}
+			presetLabel = strings.Join(parts, "_")
 		}
-		if t := strings.TrimSpace(meta.Type); t != "" {
-			parts = append(parts, t)
+		if presetLabel != "" {
+			b.message = fmt.Sprintf("已生成已登记空分段“%s”；下次截图将直接写入，重启不会丢失", presetLabel)
+		} else {
+			b.message = "已生成下一套空分段；下次截图将直接写入，重启不会丢失"
 		}
-		presetLabel = strings.Join(parts, "_")
-	}
-	if presetLabel != "" {
-		b.message = fmt.Sprintf("已开始下一套“%s”；下一题将自动使用该命名", presetLabel)
 	} else {
 		b.message = "已开始下一套笔试；下一题将自动创建新分段"
 	}
 
 	return StartNextExamResult{
 		SessionID:              sealed.SessionID,
+		NewSessionID:           newSessionID,
 		PreviousState:          sealed.PreviousState,
 		SessionState:           sealed.SessionState,
 		Sealed:                 sealed.Sealed,

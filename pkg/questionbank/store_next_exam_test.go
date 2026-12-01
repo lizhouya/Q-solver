@@ -240,3 +240,80 @@ func TestSealCurrentForNextSaveFailureRestoresSessionAndDirty(t *testing.T) {
 		t.Fatalf("保存失败后磁盘状态变化: %+v", persisted)
 	}
 }
+
+func TestPrepareNextSegmentWithMetaPersistsEmptySegmentAcrossRestart(t *testing.T) {
+	// 1) 有记录的当前段会被封存，同时立即在磁盘生成已登记信息的空分段。
+	s := completedNextExamStore(t)
+	first, _ := s.Snapshot()
+	sealRes, created, err := s.PrepareNextSegmentWithMeta(NextSegmentMeta{
+		Name:    "字节后端一面",
+		Company: "字节跳动",
+		Type:    "算法与系统",
+	})
+	if err != nil {
+		t.Fatalf("PrepareNextSegmentWithMeta failed: %v", err)
+	}
+	if !sealRes.Sealed || sealRes.SessionID != first.ID || created == nil || created.ID == first.ID {
+		t.Fatalf("未正确封存旧段并创建新空段: seal=%+v created=%+v", sealRes, created)
+	}
+	if created.State != Active || len(created.Records) != 0 || created.Name != "字节后端一面" || !created.NameCustomized || created.Company != "字节跳动" || created.Type != "算法与系统" {
+		t.Fatalf("新空分段元数据错误: %+v", created)
+	}
+	if diskSession(t, s, first.ID).State != Ended {
+		t.Fatal("旧段未在磁盘封存为 Ended")
+	}
+	if diskCreated := diskSession(t, s, created.ID); diskCreated.Name != "字节后端一面" || diskCreated.State != Active || len(diskCreated.Records) != 0 {
+		t.Fatalf("新空分段未落盘: %+v", diskCreated)
+	}
+
+	// 2) 在空分段上再次登记新信息时原地更新，不产生冗余空目录。
+	_, updated, err := s.PrepareNextSegmentWithMeta(NextSegmentMeta{
+		Name:    "腾讯前端二面",
+		Company: "腾讯",
+		Type:    "前端",
+	})
+	if err != nil {
+		t.Fatalf("原地更新空分段失败: %v", err)
+	}
+	if updated == nil || updated.ID != created.ID || updated.Name != "腾讯前端二面" || updated.Company != "腾讯" || updated.Type != "前端" {
+		t.Fatalf("空分段未原地更新: created=%s updated=%+v", created.ID, updated)
+	}
+
+	// 3) 模拟应用重启：重新 NewStore + List + Open，登记信息完整恢复且首题直接写入同一分段 ID。
+	restarted, err := NewStore(s.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := restarted.List()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("重启后列表分段数异常: len=%d err=%v", len(list), err)
+	}
+	if list[0].ID != created.ID || list[0].Name != "腾讯前端二面" || list[0].Count != 0 || list[0].State != Active {
+		t.Fatalf("重启后最新分段未保留空分段登记信息: %+v", list[0])
+	}
+	if err = restarted.Open(list[0].ID); err != nil {
+		t.Fatalf("重启恢复空分段失败: %v", err)
+	}
+	recID, err := restarted.Begin([]string{shot(t, false)}, "model", "scene")
+	if err != nil || recID == "" {
+		t.Fatalf("重启后向已登记空分段首题写入失败: id=%q err=%v", recID, err)
+	}
+	afterWrite, _ := restarted.Snapshot()
+	if afterWrite.ID != created.ID || afterWrite.Name != "腾讯前端二面" || afterWrite.Company != "腾讯" || len(afterWrite.Records) != 1 {
+		t.Fatalf("首题未写入原登记空分段: %+v", afterWrite)
+	}
+
+	// 4) 从无当前分段的空 Store 直接登记下一套也能成功建空段，且支持 DeleteCurrent 物理清空。
+	fresh, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, freshCreated, err := fresh.PrepareNextSegmentWithMeta(NextSegmentMeta{Name: "美团算法", Company: "美团", Type: "笔试"})
+	if err != nil || freshCreated == nil || freshCreated.Name != "美团算法" || len(freshCreated.Records) != 0 {
+		t.Fatalf("空 Store 登记下一套失败: created=%+v err=%v", freshCreated, err)
+	}
+	deletedID, err := fresh.DeleteCurrent()
+	if err != nil || deletedID != freshCreated.ID {
+		t.Fatalf("清空误建空分段失败: id=%q err=%v", deletedID, err)
+	}
+}

@@ -139,6 +139,26 @@
                   </span>
                 </label>
 
+                <div v-if="bank.exportDraft.autoOrganize" class="qb-skill-options">
+                  <label class="qb-field qb-field-compact">
+                    <span>整理模板（Skill）</span>
+                    <select v-model="bank.exportDraft.template" :disabled="formLocked">
+                      <option value="auto">自动适配（推荐）</option>
+                      <option value="standard">标准逐题解析</option>
+                      <option value="compact-review">考前速查（含答案表）</option>
+                      <option value="english-speaking">英语口语双语</option>
+                    </select>
+                  </label>
+                  <label class="qb-field qb-field-compact">
+                    <span>配图策略</span>
+                    <select v-model="bank.exportDraft.imagePolicy" :disabled="formLocked">
+                      <option value="visual_only">仅图形题附原图（推荐）</option>
+                      <option value="all">全部题目附原图</option>
+                      <option value="none">整理稿不附图片</option>
+                    </select>
+                  </label>
+                </div>
+
                 <div v-if="bank.exportDraft.autoOrganize && hasOrganizeDetails" class="qb-mode-details">
                   <div v-if="bank.status.organizing && bank.status.operation === 'organizing'" class="qb-export-progress">
                     <div class="qb-export-progress-track"><span :style="{ width: organizeProgressWidth }"></span></div>
@@ -214,7 +234,7 @@
 
                 <div class="qb-output-preview">
                   <span><strong>预计输出：</strong>{{ bank.exportExpectedFile }}</span>
-                  <small>自动创建新版本目录不覆盖旧导出；整理稿按每道题紧跟参考答案和解析排版。</small>
+                  <small>自动创建新版本目录不覆盖旧导出；整理稿按每道题紧跟参考答案和解析排版，图形题按配图策略自动附原图。</small>
                 </div>
               </section>
 
@@ -416,7 +436,8 @@ watch(() => bank.exportDraft.suggestionConflict, (conflict) => {
 }
 .qb-link-button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
 
-.qb-field input {
+.qb-field input,
+.qb-field select {
   width: 100%;
   box-sizing: border-box;
   padding: .5rem .68rem;
@@ -426,7 +447,19 @@ watch(() => bank.exportDraft.suggestionConflict, (conflict) => {
   color: var(--text-primary);
   font-size: .84rem;
 }
-.qb-field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.qb-field input:focus,
+.qb-field select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.qb-skill-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .55rem;
+  padding-top: .45rem;
+  border-top: 1px solid var(--border-subtle);
+}
+.qb-field-compact { gap: .22rem; font-size: .73rem; }
+.qb-field-compact span { color: var(--text-secondary); }
+.qb-field-compact select { padding: .38rem .55rem; font-size: .78rem; }
 
 .qb-meta-chips {
   display: flex;
@@ -590,7 +623,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 560px) {
   .qb-export-overlay { align-items: flex-start; padding: .6rem; }
   .qb-export-dialog { max-height: calc(100vh - 1.2rem); }
-  .qb-field-grid-three, .qb-directory-row { grid-template-columns: 1fr; }
+  .qb-field-grid-three, .qb-skill-options, .qb-directory-row { grid-template-columns: 1fr; }
   .qb-export-actions { flex-direction: column-reverse; }
   .qb-export-actions button { width: 100%; }
 }

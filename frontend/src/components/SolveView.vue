@@ -32,49 +32,44 @@
 
     <!-- Right Panel - Content -->
     <div class="right-panel">
-      <!-- Empty state -->
-      <EmptyState v-if="solution.historyEntries.length === 0 && !solution.isLoading && !solution.errorState.show"
-        :shortcut="settingsStore.solveShortcut" :sendShortcut="settingsStore.sendShortcut" />
-
-      <!-- Error state -->
-      <ErrorView v-else-if="solution.errorState.show"
-        :errorState="solution.errorState"
-        :can-retry="activeRound?.canRetry === true"
-        :busy="solution.solveControlBusy"
-        @retry="retryRound(activeRound)" />
-
-      <!-- Loading state (initial) -->
-      <div v-else-if="solution.isViewingStreamTarget && solution.isLoading && !solution.isThinking && solution.currentRounds.length <= 1 && !hasAnyContent" class="loading-state">
-        <LoadingView />
-        <SolveControls
-          :mode="activeRound?.mode || solution.currentSolveMode"
-          :running="true"
-          :cancelling="activeRound?.status === 'cancelling'"
-          :busy="solution.solveControlBusy"
-          :cancel-shortcut="settingsStore.cancelSolveShortcut"
-          @cancel="cancelCurrentSolve"
-        />
-      </div>
-
-      <!-- Content area -->
-      <div v-else id="content" class="content-area md-body">
+      <!-- Persistent Segment Header (visible for both empty and populated segments) -->
+      <div v-if="activeSessionHeader" class="session-header-wrap">
         <div v-if="solution.currentHistoryItem?.contextWarning" class="context-warning" role="status">
           {{ solution.currentHistoryItem.contextWarning }}
         </div>
-        <div v-if="solution.currentHistoryItem" class="session-heading">
-          <div class="session-heading-main">
-            <strong>{{ solution.currentHistoryItem.name || '解题会话' }}</strong>
-            <span
-              v-if="activeSegmentQuestionType"
-              class="segment-type-badge"
-              :title="activeSegmentQuestionType.guidance ? `当前分段题型记忆：${activeSegmentQuestionType.typeName}\n作答要求：${activeSegmentQuestionType.guidance}` : `当前分段题型记忆：${activeSegmentQuestionType.typeName}`"
-            >
-              题型记忆：{{ activeSegmentQuestionType.typeName }}
-            </span>
-            <span class="session-state-tag">{{ solution.currentHistoryItem.isWritable ? '后台当前分段' : '只读查看' }}</span>
+        <div class="session-heading">
+          <div class="session-heading-copy">
+            <div class="session-heading-main">
+              <strong>{{ activeSessionHeader.name }}</strong>
+              <span
+                v-if="activeSegmentQuestionType"
+                class="segment-type-badge"
+                :title="activeSegmentQuestionType.guidance ? `当前分段题型记忆：${activeSegmentQuestionType.typeName}\n作答要求：${activeSegmentQuestionType.guidance}` : `当前分段题型记忆：${activeSegmentQuestionType.typeName}`"
+              >
+                题型记忆：{{ activeSegmentQuestionType.typeName }}
+              </span>
+              <span class="session-state-tag">{{ activeSessionHeader.isWritable ? '后台当前分段' : '只读查看' }}</span>
+              <span class="session-count-tag">
+                {{ activeSessionHeader.count > 0 ? `${activeSessionHeader.count} 次提交` : '0 次提交 · 待首题写入' }}
+              </span>
+            </div>
+            <div v-if="activeSessionMetaChips.length" class="session-meta-row">
+              <span v-for="chip in activeSessionMetaChips" :key="chip" class="session-meta-chip">{{ chip }}</span>
+            </div>
           </div>
           <div class="session-actions">
-            <template v-if="solution.currentHistoryItem.isWritable">
+            <button
+              v-if="canEditActiveSessionMeta"
+              type="button"
+              class="session-action-btn"
+              :disabled="questionBank.busy"
+              title="编辑分段名称、招聘单位、出题方与题目类型"
+              @click="toggleSessionEdit"
+            >
+              <Icon name="edit" :size="13" />
+              <span>编辑信息</span>
+            </button>
+            <template v-if="activeSessionHeader.isWritable">
               <button
                 type="button"
                 class="session-action-btn"
@@ -109,22 +104,22 @@
                 <span>{{ questionBank.nextExamSubmitting ? '切换中…' : '开始下一套' }}</span>
               </button>
             </template>
-            <template v-else-if="solution.currentHistoryItem.sessionId">
+            <template v-else-if="activeSessionHeader.sessionId">
               <button
                 type="button"
                 class="session-action-btn session-action-accent"
                 :disabled="questionBank.busy || Boolean(questionBank.continueSessionWorking)"
                 title="恢复此历史分段为当前活动段"
-                @click="questionBank.continueSession(solution.currentHistoryItem.sessionId)"
+                @click="questionBank.continueSession(activeSessionHeader.sessionId)"
               >
-                <span>{{ questionBank.continueSessionWorking === solution.currentHistoryItem.sessionId ? '切换中…' : '继续此分段' }}</span>
+                <span>{{ questionBank.continueSessionWorking === activeSessionHeader.sessionId ? '切换中…' : '继续此分段' }}</span>
               </button>
               <button
                 type="button"
                 class="session-action-btn"
                 :disabled="questionBank.busy"
                 title="导出当前查看的这一历史分段"
-                @click="questionBank.exportSession(solution.currentHistoryItem.sessionId)"
+                @click="questionBank.exportSession(activeSessionHeader.sessionId)"
               >
                 <Icon name="download" :size="13" />
                 <span>导出此分段</span>
@@ -132,6 +127,94 @@
             </template>
           </div>
         </div>
+
+        <div v-if="editingSessionMeta" class="session-edit-bar">
+          <div class="session-edit-grid">
+            <label class="session-edit-field session-edit-field-wide">
+              <span>分段名称（必填）</span>
+              <input
+                v-model="sessionMetaForm.name"
+                type="text"
+                maxlength="120"
+                placeholder="例如：华为销服_综合"
+                :disabled="questionBank.busy"
+                @keydown.enter.prevent="submitSessionEdit"
+                @keydown.esc.stop.prevent="cancelSessionEdit"
+              />
+            </label>
+            <label class="session-edit-field">
+              <span>招聘单位</span>
+              <input
+                v-model="sessionMetaForm.company"
+                type="text"
+                maxlength="120"
+                placeholder="可选，如：华为"
+                :disabled="questionBank.busy"
+                @keydown.enter.prevent="submitSessionEdit"
+                @keydown.esc.stop.prevent="cancelSessionEdit"
+              />
+            </label>
+            <label class="session-edit-field">
+              <span>出题方</span>
+              <input
+                v-model="sessionMetaForm.issuer"
+                type="text"
+                maxlength="120"
+                placeholder="可选，如：牛客/北森"
+                :disabled="questionBank.busy"
+                @keydown.enter.prevent="submitSessionEdit"
+                @keydown.esc.stop.prevent="cancelSessionEdit"
+              />
+            </label>
+            <label class="session-edit-field">
+              <span>题目类型</span>
+              <input
+                v-model="sessionMetaForm.type"
+                type="text"
+                maxlength="120"
+                placeholder="可选，如：英语、综合测评"
+                :disabled="questionBank.busy"
+                @keydown.enter.prevent="submitSessionEdit"
+                @keydown.esc.stop.prevent="cancelSessionEdit"
+              />
+            </label>
+          </div>
+          <div class="session-edit-actions">
+            <button type="button" class="session-action-btn session-action-accent" :disabled="questionBank.busy || !sessionMetaForm.name.trim()" @click="submitSessionEdit">保存</button>
+            <button type="button" class="session-action-btn" :disabled="questionBank.busy" @click="cancelSessionEdit">取消</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty state -->
+      <EmptyState v-if="solution.historyEntries.length === 0 && !solution.isLoading && !solution.errorState.show"
+        :shortcut="settingsStore.solveShortcut"
+        :sendShortcut="settingsStore.sendShortcut"
+        :segmentName="activeSessionHeader?.name || ''"
+        :segmentMetaText="activeSessionMetaChips.join(' · ')" />
+
+      <!-- Error state -->
+      <ErrorView v-else-if="solution.errorState.show"
+        :errorState="solution.errorState"
+        :can-retry="activeRound?.canRetry === true"
+        :busy="solution.solveControlBusy"
+        @retry="retryRound(activeRound)" />
+
+      <!-- Loading state (initial) -->
+      <div v-else-if="solution.isViewingStreamTarget && solution.isLoading && !solution.isThinking && solution.currentRounds.length <= 1 && !hasAnyContent" class="loading-state">
+        <LoadingView />
+        <SolveControls
+          :mode="activeRound?.mode || solution.currentSolveMode"
+          :running="true"
+          :cancelling="activeRound?.status === 'cancelling'"
+          :busy="solution.solveControlBusy"
+          :cancel-shortcut="settingsStore.cancelSolveShortcut"
+          @cancel="cancelCurrentSolve"
+        />
+      </div>
+
+      <!-- Content area -->
+      <div v-else id="content" class="content-area md-body">
         <template v-for="(round, idx) in solution.currentRounds" :key="round.recordId || round.localId || idx">
           <div class="chat-round">
             <RoundScreenshots
@@ -214,7 +297,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useSolutionStore } from '../stores/solution'
 import { useQuestionBankStore } from '../stores/questionbank'
 import { useSettingsStore } from '../stores/settings'
@@ -235,6 +318,101 @@ const solution = useSolutionStore()
 const questionBank = useQuestionBankStore()
 const settingsStore = useSettingsStore()
 const ui = useUIStore()
+
+const editingSessionMeta = ref(false)
+const sessionMetaForm = reactive({ name: '', company: '', issuer: '', type: '' })
+
+const activeSessionHeader = computed(() => {
+  const item = solution.currentHistoryItem
+  const statusSession = questionBank.status.session
+  if (item) {
+    const matched = statusSession && item.sessionId && statusSession.id === item.sessionId ? statusSession : null
+    const company = matched ? (matched.company || '') : (item.company || '')
+    const issuer = matched ? (matched.issuer || '') : (item.issuer || '')
+    const rawType = matched ? (matched.type || '') : (item.type || '')
+    const fallbackTitle = [company, issuer, rawType && rawType !== '综合' ? rawType : ''].filter(Boolean).join('_')
+    const name = (matched?.name || item.name || fallbackTitle || '解题会话')
+    const count = Math.max(item.rounds?.length || 0, Number(matched?.count || 0))
+    return {
+      sessionId: item.sessionId || '',
+      name,
+      company,
+      issuer,
+      type: rawType,
+      count,
+      isWritable: item.isWritable === true,
+      state: matched?.state || item.state || '',
+    }
+  }
+  if (statusSession && ['active', 'paused'].includes(statusSession.state)) {
+    const fallbackTitle = [statusSession.company, statusSession.issuer, statusSession.type && statusSession.type !== '综合' ? statusSession.type : ''].filter(Boolean).join('_')
+    return {
+      sessionId: statusSession.id || '',
+      name: statusSession.name || fallbackTitle || '笔试题库',
+      company: statusSession.company || '',
+      issuer: statusSession.issuer || '',
+      type: statusSession.type || '',
+      count: Number(statusSession.count || 0),
+      isWritable: true,
+      state: statusSession.state,
+    }
+  }
+  return null
+})
+
+const activeSessionMetaChips = computed(() => {
+  const header = activeSessionHeader.value
+  if (!header) return []
+  const chips = []
+  if (header.company) chips.push(`单位：${header.company}`)
+  if (header.issuer) chips.push(`出题方：${header.issuer}`)
+  if (header.type && header.type !== '综合') chips.push(`题型：${header.type}`)
+  return chips
+})
+
+const canEditActiveSessionMeta = computed(() => Boolean(
+  activeSessionHeader.value?.sessionId &&
+  activeSessionHeader.value.sessionId !== 'live' &&
+  activeSessionHeader.value.state !== 'discarded'
+))
+
+function toggleSessionEdit() {
+  if (editingSessionMeta.value) {
+    cancelSessionEdit()
+    return
+  }
+  const header = activeSessionHeader.value
+  if (!header?.sessionId) return
+  sessionMetaForm.name = header.name || ''
+  sessionMetaForm.company = header.company || ''
+  sessionMetaForm.issuer = header.issuer || ''
+  sessionMetaForm.type = header.type && header.type !== '综合' ? header.type : ''
+  editingSessionMeta.value = true
+}
+
+function cancelSessionEdit() {
+  editingSessionMeta.value = false
+  sessionMetaForm.name = ''
+  sessionMetaForm.company = ''
+  sessionMetaForm.issuer = ''
+  sessionMetaForm.type = ''
+}
+
+async function submitSessionEdit() {
+  const header = activeSessionHeader.value
+  if (!header?.sessionId || !sessionMetaForm.name.trim()) return
+  const ok = await questionBank.updateSessionInfo(header.sessionId, {
+    name: sessionMetaForm.name,
+    company: sessionMetaForm.company,
+    issuer: sessionMetaForm.issuer,
+    type: sessionMetaForm.type,
+  })
+  if (ok) cancelSessionEdit()
+}
+
+watch(() => activeSessionHeader.value?.sessionId, () => {
+  cancelSessionEdit()
+})
 
 function isEntryBusy(entry) {
   if (!entry) return true
@@ -442,6 +620,12 @@ const hasAnyContent = computed(() => {
   .content-area {
     padding: var(--sp-3);
   }
+  .session-header-wrap {
+    padding: var(--sp-2-5) var(--sp-3) 0;
+  }
+  .session-edit-grid {
+    grid-template-columns: 1fr;
+  }
 }
 @media (max-width: 520px) {
   .content-area {
@@ -452,10 +636,23 @@ const hasAnyContent = computed(() => {
     line-height: var(--leading-relaxed);
   }
 }
-.context-warning { margin-bottom: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--warning-border); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--color-warning); font-size: var(--text-sm); }
-.session-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-4); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
+.context-warning { margin-bottom: var(--sp-2-5); padding: var(--sp-2-5) var(--sp-3); border: 1px solid var(--warning-border); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--color-warning); font-size: var(--text-xs); }
+.session-header-wrap { flex-shrink: 0; padding: var(--sp-3) var(--sp-5) 0; }
+.session-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
+.session-heading-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
 .session-heading-main { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
-.session-state-tag { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.session-heading-main strong { font-size: var(--text-base); color: var(--text-primary); overflow-wrap: anywhere; }
+.session-state-tag, .session-count-tag { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.session-count-tag { padding: 1px 7px; border-radius: var(--radius-full); background: var(--surface-card); border: 1px solid var(--border-subtle); }
+.session-meta-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.session-meta-chip { padding: 2px 8px; border-radius: var(--radius-full); background: var(--surface-card); border: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: var(--text-xs); line-height: 1.4; }
+.session-edit-bar { margin-top: var(--sp-2-5); padding: var(--sp-3); border: 1px solid var(--accent-border); border-radius: var(--radius-md); background: var(--surface-card); display: flex; flex-direction: column; gap: var(--sp-2-5); }
+.session-edit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.session-edit-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-xs); color: var(--text-secondary); min-width: 0; }
+.session-edit-field-wide { grid-column: 1 / -1; }
+.session-edit-field input { width: 100%; box-sizing: border-box; padding: 6px 9px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text-primary); font-size: var(--text-xs); }
+.session-edit-field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.session-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .session-action-btn {
   display: inline-flex;

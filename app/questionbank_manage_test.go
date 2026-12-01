@@ -154,6 +154,7 @@ func TestOpenQuestionBankExportDirectoryValidation(t *testing.T) {
 
 func TestStartNextExamWithMetaReusedInExportDraft(t *testing.T) {
 	a, store, img, _ := nextExamApp(t)
+	prevSession, _ := store.Snapshot()
 
 	res, err := a.StartNextExamWithMeta(true, questionbank.NextSegmentMeta{
 		Name:    "华为销服英语",
@@ -163,21 +164,53 @@ func TestStartNextExamWithMetaReusedInExportDraft(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartNextExamWithMeta failed: %v", err)
 	}
-	if !res.Sealed {
-		t.Fatalf("expected previous session to be sealed: %+v", res)
+	if !res.Sealed || res.NewSessionID == "" || res.NewSessionID == prevSession.ID {
+		t.Fatalf("expected previous session sealed and new empty session persisted: %+v", res)
 	}
 	status := a.GetQuestionBankStatus()
-	if status.NextSegment == nil || status.NextSegment.Name != "华为销服英语" {
-		t.Fatalf("expected NextSegment preset in status, got %+v", status.NextSegment)
+	if status.Session == nil || status.Session.ID != res.NewSessionID || status.Session.Name != "华为销服英语" || status.Session.Count != 0 || status.Session.State != questionbank.Active {
+		t.Fatalf("expected persisted empty active session in status, got %+v", status.Session)
 	}
 
-	// Next captured record lazily creates the named segment, which export draft reuses directly.
-	nextRecID, err := store.Begin([]string{img}, "test-model", "gen-solver")
+	// Simulate app restart before any screenshot is captured: registered empty segment must reload automatically.
+	restartedStore, err := questionbank.NewStore(store.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Finish(nextRecID, "second answer", questionbank.Completed); err != nil {
+	sessions, err := restartedStore.List()
+	if err != nil {
 		t.Fatal(err)
+	}
+	opened := false
+	for _, sess := range sessions {
+		if sess.State == questionbank.Active || sess.State == questionbank.Paused {
+			if err := restartedStore.Open(sess.ID); err != nil {
+				t.Fatal(err)
+			}
+			opened = true
+			break
+		}
+	}
+	if !opened {
+		t.Fatal("restarted store did not find persisted empty segment")
+	}
+	a.questionBank.store = restartedStore
+	restartedStatus := a.GetQuestionBankStatus()
+	if restartedStatus.Session == nil || restartedStatus.Session.ID != res.NewSessionID || restartedStatus.Session.Name != "华为销服英语" || restartedStatus.Session.Company != "华为" || restartedStatus.Session.Type != "英语口语" || restartedStatus.Session.Count != 0 {
+		t.Fatalf("restarted status lost registered empty segment: %+v", restartedStatus.Session)
+	}
+
+	// First captured record writes directly into that same pre-registered segment, and export draft reuses all metadata.
+	nextRecID, err := restartedStore.Begin([]string{img}, "test-model", "gen-solver")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restartedStore.Finish(nextRecID, "second answer", questionbank.Completed); err != nil {
+		t.Fatal(err)
+	}
+	afterCapture, _ := restartedStore.Snapshot()
+	if afterCapture.ID != res.NewSessionID {
+		t.Fatalf("first capture created a different segment instead of using registered empty segment: want=%s got=%s", res.NewSessionID, afterCapture.ID)
 	}
 	draft, err := a.GetQuestionBankExportDraft("")
 	if err != nil {
@@ -216,4 +249,66 @@ func TestDeleteQuestionBankRecordApp(t *testing.T) {
 	if len(after.Records) != 1 || after.Records[0].ID != rec2 {
 		t.Fatalf("expected only rec2 to remain, got %+v", after.Records)
 	}
+}
+
+func TestUpdateQuestionBankSessionInfoAndExportNonCurrentPausedApp(t *testing.T) {
+	a, store, img, _ := nextExamApp(t)
+	firstSnap, _ := store.Snapshot()
+
+	updated, err := a.UpdateQuestionBankSessionInfo(firstSnap.ID, questionbank.NextSegmentMeta{
+		Name:    "华为销服_英语",
+		Company: "华为",
+		Issuer:  "华为测评",
+		Type:    "英语口语",
+	})
+	if err != nil {
+		t.Fatalf("UpdateQuestionBankSessionInfo failed: %v", err)
+	}
+	if updated.Name != "华为销服_英语" || updated.Company != "华为" || updated.Issuer != "华为测评" || updated.Type != "英语口语" {
+		t.Fatalf("unexpected updated session info: %+v", updated)
+	}
+
+	// Create a new registered empty segment so firstSnap is ended, then continue firstSnap and switch to empty so firstSnap becomes paused non-current.
+	res, err := a.StartNextExamWithMeta(true, questionbank.NextSegmentMeta{
+		Name:    "华为销服_综合",
+		Company: "华为",
+		Type:    "综合测评",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ContinueQuestionBankSession(firstSnap.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ContinueQuestionBankSession(res.NewSessionID); err != nil {
+		t.Fatal(err)
+	}
+	pausedFirst, err := store.SnapshotByID(firstSnap.ID)
+	if err != nil || pausedFirst.State != questionbank.Paused {
+		t.Fatalf("expected firstSnap to be paused non-current, got %+v err=%v", pausedFirst, err)
+	}
+
+	// Exporting non-current paused session must seal & succeed without disturbing current empty segment.
+	if err := a.ExportQuestionBankSegment(QuestionBankExportRequest{
+		SessionID:      firstSnap.ID,
+		Company:        "华为",
+		Issuer:         "华为测评",
+		Type:           "英语口语",
+		Name:           "华为销服_英语",
+		NameCustomized: true,
+		Directory:      store.Root(),
+		AutoOrganize:   false,
+	}); err != nil {
+		t.Fatalf("ExportQuestionBankSegment on non-current paused session failed: %v", err)
+	}
+	a.questionBank.workers.Wait()
+	exportedFirst, err := store.SnapshotByID(firstSnap.ID)
+	if err != nil || exportedFirst.State != questionbank.Exported {
+		t.Fatalf("expected exported state on firstSnap, got %+v err=%v", exportedFirst, err)
+	}
+	currentAfter, _ := store.Snapshot()
+	if currentAfter == nil || currentAfter.ID != res.NewSessionID {
+		t.Fatalf("expected current empty segment unchanged, got %+v", currentAfter)
+	}
+	_ = img
 }

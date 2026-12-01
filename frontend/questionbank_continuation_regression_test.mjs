@@ -107,6 +107,14 @@ assert.equal(solution.history[0].epoch, 7)
 assert.equal(solution.history[0].isWritable, true)
 assert.equal(solution.history[0].contextQuality, 'record-reconstructed')
 assert.equal(solution.history[0].contextWarning, '按题库记录重建上下文，可能与当时实际上下文不同')
+assert.equal(solution.history[0].company, '单位A')
+assert.equal(solution.history[0].issuer, '机构B')
+assert.equal(solution.history[0].type, '行测')
+assert.equal(solution.updateSessionMeta('session-a', { name: '单位A_更新', company: '新单位', issuer: '新机构', type: '综合测评' }), true)
+assert.equal(solution.history[0].name, '单位A_更新')
+assert.equal(solution.history[0].company, '新单位')
+assert.equal(solution.history[0].issuer, '新机构')
+assert.equal(solution.history[0].type, '综合测评')
 assert.equal(solution.history[0].rounds.length, 2)
 assert.deepEqual(
   solution.history[0].rounds.map(round => [round.recordId, round.status, round.model, round.scene, round.keepContext, round.aiResponse]),
@@ -222,9 +230,10 @@ function makeQuestionBankStore(overrides = {}) {
       { id: 'ended', state: 'ended', count: 1 },
       { id: 'exported', state: 'exported', count: 1 },
       { id: 'paused', state: 'paused', count: 1 },
+      { id: 'active-orphan', state: 'active', count: 2 },
       { id: 'discarded', state: 'discarded', count: 1 },
     ],
-    total: 4, hidden: 0, limit: 20,
+    total: 5, hidden: 0, limit: 20,
   }
   const api = {
     getQuestionBankStatus: async () => { calls.push(['refresh']); return status },
@@ -244,12 +253,20 @@ function makeQuestionBankStore(overrides = {}) {
   }
 }
 
-// 只有 ended/exported/paused 可继续；成功路径必须先激活 solution，再刷新并关闭面板。
+// ended/exported/paused/active 均可继续（discarded 仍被拒绝）；成功路径必须先激活 solution，再刷新并关闭面板。
 let bankHarness = makeQuestionBankStore()
 let bank = bankHarness.store
 bank.visible = true
 await bank.loadSessions()
 assert.equal(await bank.continueSession('discarded'), false)
+assert.equal(await bank.continueSession('active-orphan'), true)
+assert.equal(bankHarness.calls[0][0], 'continue')
+assert.equal(bankHarness.calls[0][1], 'active-orphan')
+
+bankHarness = makeQuestionBankStore()
+bank = bankHarness.store
+bank.visible = true
+await bank.loadSessions()
 assert.equal(await bank.continueSession('ended'), true)
 assert.equal(bank.visible, false)
 assert.equal(bankHarness.ui.hasStarted, true)
@@ -273,9 +290,11 @@ assert.ok(bankHarness.toasts.some(toast => toast[0].includes('synthetic continua
 
 // 静态 UI 约束：继续按钮状态矩阵、上下文警告、按 Record 展示截图、稳定 key 与不可删除规则均存在。
 const panel = fs.readFileSync(new URL('./src/components/QuestionBankPanel.vue', import.meta.url), 'utf8')
-assert.ok(panel.includes("v-if=\"['ended', 'exported', 'paused'].includes(session.state)\""))
+assert.ok(panel.includes("session?.id && ['ended', 'exported', 'paused', 'active'].includes(session.state)"))
+assert.ok(panel.includes('v-if="canContinueSession(session)"'))
 assert.ok(panel.includes('@click.stop="bank.continueSession(session.id)"'))
 assert.ok(panel.includes("bank.continueSessionWorking === session.id ? '切换中…' : '继续此分段'"))
+assert.equal(panel.includes("['ended', 'exported', 'paused', 'active', 'discarded'].includes(session.state)"), false)
 assert.equal(panel.includes("['ended', 'exported', 'paused', 'discarded'].includes(session.state)"), false)
 
 const solveView = fs.readFileSync(new URL('./src/components/SolveView.vue', import.meta.url), 'utf8')

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://q-solver.local/skills/exam-bank-exporter/schema.json",
+  "title": "Q-Solver Exam Bank Organized Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sourceRecordId", "questions"],
+  "properties": {
+    "sourceRecordId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "本次输入的原始记录 ID，必须与输入严格一致。"
+    },
+    "metadataSuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "company": { "type": "string", "maxLength": 120 },
+        "issuer": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "stem", "category", "type", "imageIndexes"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 600 },
+          "stem": { "type": "string", "minLength": 1, "maxLength": 60000 },
+          "category": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "type": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "kind": {
+            "type": "string",
+            "enum": ["choice", "visual", "coding", "english_speaking", "fill_blank", "essay"],
+            "description": "标准六类题型标识；缺省时由渲染端自动推断。"
+          },
+          "options": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "type": "string", "maxLength": 12000 }
+          },
+          "referenceAnswer": { "type": "string", "maxLength": 12000 },
+          "translation": {
+            "type": "string",
+            "maxLength": 20000,
+            "description": "中文译文或口语双语中文对照（可选）。"
+          },
+          "codeLanguage": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "编程题参考代码语言标识，如 python、cpp、java、go、sql（可选）。"
+          },
+          "needsImage": {
+            "type": "boolean",
+            "description": "题目或选项是否依赖截图中的图形、图表、几何、电路、流程或界面视觉信息。"
+          },
+          "answerDiagram": {
+            "type": "string",
+            "maxLength": 20000,
+            "description": "可选的 Mermaid 图或简洁纯文本示意图，用于辅助解释图形规律、流程图或数据结构。"
+          },
+          "knowledgePoints": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "type": "string", "maxLength": 12000 }
+          },
+          "keyPoints": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "type": "string", "maxLength": 12000 }
+          },
+          "imageIndexes": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "integer", "minimum": 1 },
+            "uniqueItems": true
+          },
+          "reviewNote": { "type": "string", "maxLength": 6000 }
+        }
+      }
+    }
+  }
+}

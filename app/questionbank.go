@@ -51,6 +51,8 @@ type QuestionBankExportDraft struct {
 	NameCustomized      bool                                   `json:"nameCustomized"`
 	Directory           string                                 `json:"directory"`
 	AutoOrganize        bool                                   `json:"autoOrganize"`
+	Template            string                                 `json:"template,omitempty"`
+	ImagePolicy         string                                 `json:"imagePolicy,omitempty"`
 	NumberedPrefix      string                                 `json:"numberedPrefix"`
 	Count               int                                    `json:"count"`
 	StartedAt           string                                 `json:"startedAt"`
@@ -75,6 +77,8 @@ type QuestionBankExportRequest struct {
 	Directory      string `json:"directory"`
 	AutoOrganize   bool   `json:"autoOrganize"`
 	AllowPartial   bool   `json:"allowPartial"`
+	Template       string `json:"template,omitempty"`
+	ImagePolicy    string `json:"imagePolicy,omitempty"`
 }
 
 type questionBankPreferencesFile struct {
@@ -185,6 +189,10 @@ func (a *App) loadQuestionBank() {
 	}
 	if err != nil {
 		b.message = err.Error()
+		return
+	}
+	if normErr := store.NormalizeOrphanActiveSessions(); normErr != nil {
+		b.message = normErr.Error()
 	}
 }
 
@@ -850,6 +858,8 @@ func (a *App) questionBankExportDraftLocked(id string) (QuestionBankExportDraft,
 		NameCustomized:      session.NameCustomized,
 		Directory:           b.store.Root(),
 		AutoOrganize:        b.preferences.AutoOrganize,
+		Template:            questionbank.ExportTemplateAuto,
+		ImagePolicy:         questionbank.ExportImagePolicyVisualOnly,
 		NumberedPrefix:      numberedPrefix,
 		Count:               len(session.Records),
 		StartedAt:           session.StartedAt.Format(time.RFC3339Nano),
@@ -936,11 +946,7 @@ func (a *App) sealQuestionBankTargetLocked(snapshot *questionbank.Session) (stri
 	if snapshot.State != questionbank.Active && snapshot.State != questionbank.Paused {
 		return snapshot.ID, nil
 	}
-	current, _ := a.questionBank.store.Snapshot()
-	if current == nil || current.ID != snapshot.ID {
-		return "", fmt.Errorf("只能封存当前活动分段")
-	}
-	targetID, err := a.questionBank.store.SealCurrent()
+	targetID, err := a.questionBank.store.SealSession(snapshot.ID)
 	if err != nil {
 		return "", err
 	}
@@ -1198,12 +1204,14 @@ func (a *App) ExportQuestionBankSegment(request QuestionBankExportRequest) error
 		return err
 	}
 	options := questionbank.ExportOptions{
-		Name:      request.Name,
-		Company:   request.Company,
-		Issuer:    request.Issuer,
-		Type:      request.Type,
-		Directory: cleanDirectory,
-		RawOnly:   !request.AutoOrganize,
+		Name:        request.Name,
+		Company:     request.Company,
+		Issuer:      request.Issuer,
+		Type:        request.Type,
+		Directory:   cleanDirectory,
+		RawOnly:     !request.AutoOrganize,
+		Template:    request.Template,
+		ImagePolicy: request.ImagePolicy,
 	}
 	a.startQuestionBankExportWithOptionsLocked(targetID, nil, options, config.Config{})
 	b.mu.Unlock()

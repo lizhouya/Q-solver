@@ -19,6 +19,22 @@ const (
 	Cancelled   = "cancelled"
 	Interrupted = "interrupted"
 	Empty       = "empty"
+
+	ExportTemplateAuto            = "auto"
+	ExportTemplateStandard        = "standard"
+	ExportTemplateCompactReview   = "compact-review"
+	ExportTemplateEnglishSpeaking = "english-speaking"
+
+	ExportImagePolicyVisualOnly = "visual_only"
+	ExportImagePolicyAll        = "all"
+	ExportImagePolicyNone       = "none"
+
+	QuestionKindChoice          = "choice"
+	QuestionKindVisual          = "visual"
+	QuestionKindCoding          = "coding"
+	QuestionKindEnglishSpeaking = "english_speaking"
+	QuestionKindFillBlank       = "fill_blank"
+	QuestionKindEssay           = "essay"
 )
 
 type Question struct {
@@ -26,10 +42,15 @@ type Question struct {
 	Stem            string   `json:"stem"`
 	Category        string   `json:"category,omitempty"`
 	Type            string   `json:"type"`
+	Kind            string   `json:"kind,omitempty"`
 	Options         []string `json:"options"`
 	KnowledgePoints []string `json:"knowledgePoints"`
 	KeyPoints       []string `json:"keyPoints"`
 	ReferenceAnswer string   `json:"referenceAnswer,omitempty"`
+	Translation     string   `json:"translation,omitempty"`
+	CodeLanguage    string   `json:"codeLanguage,omitempty"`
+	NeedsImage      bool     `json:"needsImage,omitempty"`
+	AnswerDiagram   string   `json:"answerDiagram,omitempty"`
 	ImageIndexes    []int    `json:"imageIndexes"`
 	ReviewNote      string   `json:"reviewNote"`
 }
@@ -126,13 +147,15 @@ type SessionInfo struct {
 type ExportOptions struct {
 	// GroupBy is retained for compatibility with Change 010 callers. Change 012
 	// organizes Category and Type inside Markdown rather than in directories.
-	GroupBy   string `json:"groupBy"`
-	Name      string `json:"name"`
-	Company   string `json:"company,omitempty"`
-	Issuer    string `json:"issuer,omitempty"`
-	Type      string `json:"type,omitempty"`
-	Directory string `json:"directory,omitempty"`
-	RawOnly   bool   `json:"rawOnly,omitempty"`
+	GroupBy     string `json:"groupBy"`
+	Name        string `json:"name"`
+	Company     string `json:"company,omitempty"`
+	Issuer      string `json:"issuer,omitempty"`
+	Type        string `json:"type,omitempty"`
+	Directory   string `json:"directory,omitempty"`
+	RawOnly     bool   `json:"rawOnly,omitempty"`
+	Template    string `json:"template,omitempty"`
+	ImagePolicy string `json:"imagePolicy,omitempty"`
 }
 
 type ExportResult struct {

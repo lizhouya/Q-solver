@@ -9,6 +9,11 @@
       <p class="empty-desc">
         按 <kbd class="shortcut-key">{{ shortcut }}</kbd> 截图，<kbd class="shortcut-key">{{ sendShortcut }}</kbd> 发送解题
       </p>
+      <div v-if="segmentName" class="empty-segment-note" role="status">
+        <strong>当前分段：{{ segmentName }}</strong>
+        <span v-if="segmentMetaText">{{ segmentMetaText }}</span>
+        <small>下一次截图解题将直接写入本分段</small>
+      </div>
     </div>
   </div>
 </template>
@@ -22,7 +27,9 @@ const settingsStore = useSettingsStore()
 
 defineProps({
   shortcut: { type: String, default: 'F8' },
-  sendShortcut: { type: String, default: 'Ctrl+J' }
+  sendShortcut: { type: String, default: 'Ctrl+J' },
+  segmentName: { type: String, default: '' },
+  segmentMetaText: { type: String, default: '' },
 })
 
 const contentOpacity = computed(() => {
@@ -93,6 +100,27 @@ const contentOpacity = computed(() => {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   border: 1px solid var(--accent-border);
+}
+.empty-segment-note {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2-5) var(--sp-4);
+  max-width: min(460px, 88%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-muted);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.empty-segment-note strong {
+  color: var(--accent);
+  font-size: var(--text-sm);
+}
+.empty-segment-note small {
+  color: var(--text-muted);
 }
 
 @keyframes breathe {

@@ -370,6 +370,39 @@ func TestActivateHistoricalSessionReactivatesCurrentPausedSession(t *testing.T) 
 	if persisted.State != Active {
 		t.Fatalf("same-current 激活未持久化: %+v", persisted)
 	}
+
+	// Re-activating an already Active current session (no running record) succeeds idempotently.
+	again, err := reopened.ActivateHistoricalSession(current.ID)
+	if err != nil {
+		t.Fatalf("same-current active→active 应允许重新载入主界面: %v", err)
+	}
+	if again.Current.ID != current.ID || again.Current.State != Active {
+		t.Fatalf("same-current active→active 结果错误: %+v", again)
+	}
+
+	// Activating a non-current orphan Active session pauses current and activates target.
+	if _, err := reopened.SealCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	add(t, reopened, Completed)
+	second, _ := reopened.Snapshot()
+	// Force first session back to Active on disk to simulate legacy orphan active.
+	firstDisk := diskSession(t, reopened, current.ID)
+	firstDisk.State = Active
+	if err := reopened.saveSessionLocked(firstDisk, reopened.recordsRoot, nil); err != nil {
+		t.Fatal(err)
+	}
+	switched, err := reopened.ActivateHistoricalSession(current.ID)
+	if err != nil {
+		t.Fatalf("孤儿 active 分段应允许直接继续: %v", err)
+	}
+	if switched.Current.ID != current.ID || switched.Current.State != Active {
+		t.Fatalf("切换孤儿 active 分段结果错误: %+v", switched)
+	}
+	secondAfter := diskSession(t, reopened, second.ID)
+	if secondAfter.State != Paused {
+		t.Fatalf("原活动分段未暂停: %+v", secondAfter)
+	}
 }
 
 func TestActivateHistoricalExportedSessionPreservesExportHistory(t *testing.T) {

@@ -383,3 +383,138 @@ func TestDeleteRecordRemovesSingleRoundAndScreenshots(t *testing.T) {
 		t.Fatal("expected error when deleting already-removed record")
 	}
 }
+
+func TestUpdateSessionInfoAllStatesAndRejectDiscarded(t *testing.T) {
+	root := t.TempDir()
+	s, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start("旧单位", "综合"); err != nil {
+		t.Fatal(err)
+	}
+	add(t, s, Completed)
+	snap, _ := s.Snapshot()
+
+	// Empty name rejected.
+	if _, err := s.UpdateSessionInfo(snap.ID, NextSegmentMeta{Name: "   ", Company: "华为"}); err == nil {
+		t.Fatal("expected error when name is empty")
+	}
+
+	// Update active current session metadata (name + company + issuer + type).
+	updated, err := s.UpdateSessionInfo(snap.ID, NextSegmentMeta{
+		Name:    "华为销服_综合.md",
+		Company: "华为",
+		Issuer:  "北森",
+		Type:    "综合测评",
+	})
+	if err != nil {
+		t.Fatalf("UpdateSessionInfo active failed: %v", err)
+	}
+	if updated.Name != "华为销服_综合" || updated.Company != "华为" || updated.Issuer != "北森" || updated.Type != "综合测评" || !updated.NameCustomized {
+		t.Fatalf("unexpected updated session info: %+v", updated)
+	}
+
+	// Verify persistence across reload.
+	reloaded, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := reloaded.SnapshotByID(snap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Name != "华为销服_综合" || persisted.Company != "华为" || persisted.Issuer != "北森" || persisted.Type != "综合测评" {
+		t.Fatalf("updated info not persisted: %+v", persisted)
+	}
+
+	// Seal & export, then update metadata again on exported session (empty type falls back to "综合").
+	if _, err := s.SealCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ExportSession(snap.ID, ExportOptions{Name: "华为销服_综合", RawOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	exportedUpdated, err := s.UpdateSessionInfo(snap.ID, NextSegmentMeta{
+		Name:    "华为销服_英语",
+		Company: "华为终端",
+		Issuer:  "",
+		Type:    "",
+	})
+	if err != nil {
+		t.Fatalf("UpdateSessionInfo exported failed: %v", err)
+	}
+	if exportedUpdated.Name != "华为销服_英语" || exportedUpdated.Company != "华为终端" || exportedUpdated.Issuer != "" || exportedUpdated.Type != "综合" {
+		t.Fatalf("unexpected exported updated info: %+v", exportedUpdated)
+	}
+
+	// Discarded session must reject UpdateSessionInfo.
+	add(t, s, Completed)
+	discardedSnap, _ := s.Snapshot()
+	if err := s.DiscardCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateSessionInfo(discardedSnap.ID, NextSegmentMeta{Name: "不允许"}); err == nil || !strings.Contains(err.Error(), "永久只读") {
+		t.Fatalf("expected discarded session update to be rejected, got: %v", err)
+	}
+}
+
+func TestNormalizeOrphanActiveSessionsAndSealNonCurrent(t *testing.T) {
+	root := t.TempDir()
+	s, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, s, Completed)
+	orphan, _ := s.Snapshot()
+	if _, err := s.SealCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	add(t, s, Completed)
+	latest, _ := s.Snapshot()
+
+	// Manually simulate legacy orphan Active session on disk (like "华为销服_英语" stuck in active).
+	orphanDisk, base, err := s.readSession(orphan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanDisk.State = Active
+	if err := s.saveSessionLocked(orphanDisk, base, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-current Active/Paused session can be sealed directly without changing s.current.
+	sealedID, err := s.SealSession(orphan.ID)
+	if err != nil || sealedID != orphan.ID {
+		t.Fatalf("SealSession on non-current orphan active failed: id=%s err=%v", sealedID, err)
+	}
+	afterSealOrphan, _ := s.SnapshotByID(orphan.ID)
+	curAfterSeal, _ := s.Snapshot()
+	if afterSealOrphan.State != Ended || curAfterSeal.ID != latest.ID || curAfterSeal.State != Active {
+		t.Fatalf("SealSession mutated unexpected state: orphan=%+v current=%+v", afterSealOrphan, curAfterSeal)
+	}
+
+	// Put orphan back to Active with a leftover Running record, reopen latest and normalize.
+	orphanDisk.State = Active
+	orphanDisk.Records[0].Status = Running
+	if err := s.saveSessionLocked(orphanDisk, base, nil); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Open(latest.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.NormalizeOrphanActiveSessions(); err != nil {
+		t.Fatalf("NormalizeOrphanActiveSessions failed: %v", err)
+	}
+	normalized, err := restarted.SnapshotByID(orphan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalized.State != Paused || normalized.Records[0].Status != Interrupted {
+		t.Fatalf("orphan active session not normalized: %+v", normalized)
+	}
+}

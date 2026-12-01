@@ -30,7 +30,7 @@
           <div class="next-exam-meta">
             <div class="next-exam-meta-title">
               <strong>下一套命名信息（可选）</strong>
-              <span>导出时自动复用，且随时可改</span>
+              <span>立即生成已登记空分段，重启不丢失</span>
             </div>
             <label class="next-exam-field">
               <span>套题名称</span>

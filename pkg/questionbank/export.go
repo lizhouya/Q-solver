@@ -69,23 +69,6 @@ func rawAnswerMarkdown(value string) string {
 	return fmt.Sprintf("%s%c%s%c%s%c%c", fence, 10, value, 10, fence, 10, 10)
 }
 
-func writeMarkdownList(builder *strings.Builder, title string, values []string) {
-	fmt.Fprintf(builder, "**%s：**\n\n", title)
-	wroteValue := false
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		fmt.Fprintf(builder, "- %s\n", modelMarkdown(value))
-		wroteValue = true
-	}
-	if !wroteValue {
-		builder.WriteString("- 待核对\n")
-	}
-	builder.WriteString("\n")
-}
-
 func normalizedExportName(value string, session *Session) string {
 	name := strings.TrimSpace(value)
 	name = strings.TrimSuffix(strings.TrimSuffix(name, ".md"), ".MD")
@@ -297,17 +280,20 @@ func exportMetadata(session *Session, opts ExportOptions) (string, string, strin
 
 func (s *Store) renderExport(session *Session, base, name string, opts ExportOptions, temp string) (string, string, int, error) {
 	company, issuer, kind := exportMetadata(session, opts)
+	imagePolicy := normalizeExportImagePolicy(opts.ImagePolicy)
 	var raw strings.Builder
 	fmt.Fprintf(&raw, "# %s：原始记录\n\n- 分段：%s\n- 出题方：%s\n- 单位：%s\n- 题型：%s\n- 开始时间：%s\n- 提交次数：%d\n\n> 原答案未经校验，不是官方标准答案。一次提交可能包含多道题，失败或取消记录也完整保留。\n\n", heading(name), session.ID, heading(issuer), heading(company), heading(kind), session.StartedAt.Format("2006-01-02 15:04:05 -07:00"), len(session.Records))
 
 	categories := make([]string, 0)
 	typesByCategory := make(map[string][]string)
 	groups := make(map[string]map[string][]organizedQuestion)
+	recordAssets := make(map[int][]string, len(session.Records))
 	unorganized := make([]int, 0)
 	questionCount := 0
 
 	for recordIndex, record := range session.Records {
 		fmt.Fprintf(&raw, "<a id=\"record-%d\"></a>\n\n## 提交 %d\n\n- 时间：%s\n- 状态：%s\n- 模型：%s\n- 场景：%s\n\n", recordIndex+1, recordIndex+1, record.CreatedAt.Format("2006-01-02 15:04:05"), statusLabel(record.Status), heading(record.Model), heading(record.Scene))
+		copiedAssets := make([]string, 0, len(record.Images))
 		for imageIndex, imageName := range record.Images {
 			source, childErr := safeChild(filepath.Join(base, session.ID), imageName)
 			if childErr != nil {
@@ -321,8 +307,10 @@ func (s *Store) renderExport(session *Session, base, name string, opts ExportOpt
 			if writeErr := os.WriteFile(filepath.Join(temp, "assets", destinationName), data, 0600); writeErr != nil {
 				return "", "", 0, writeErr
 			}
+			copiedAssets = append(copiedAssets, destinationName)
 			fmt.Fprintf(&raw, "![提交 %d 截图 %d](assets/%s)\n\n", recordIndex+1, imageIndex+1, destinationName)
 		}
+		recordAssets[recordIndex+1] = copiedAssets
 		raw.WriteString("### 原答案\n\n")
 		if record.Answer == "" {
 			raw.WriteString("（无答案）\n\n")
@@ -360,47 +348,103 @@ func (s *Store) renderExport(session *Session, base, name string, opts ExportOpt
 		}
 	}
 
-	var organized strings.Builder
-	fmt.Fprintf(&organized, "# %s\n\n- 出题方：%s\n- 单位：%s\n- 题型：%s\n- 题目数量：%d\n- 整理时间：%s\n\n> 题干、分类、参考答案与解析由模型辅助提炼，均需人工核对。完整截图和未经改写的原答案见 [原始记录](原始记录.md)。\n\n## 试题与解析\n\n", heading(name), heading(issuer), heading(company), heading(kind), questionCount, time.Now().Format("2006-01-02 15:04:05"))
-	if len(categories) == 0 {
-		organized.WriteString("暂无结构化整理结果。\n\n")
+	view := organizedExportView{
+		Name:             heading(name),
+		Issuer:           heading(issuer),
+		Company:          heading(company),
+		ExamType:         heading(kind),
+		QuestionCount:    questionCount,
+		ImagePolicyLabel: exportImagePolicyLabel(imagePolicy),
+		ExportedAt:       time.Now().Format("2006-01-02 15:04:05"),
+		Categories:       make([]exportCategoryGroupView, 0, len(categories)),
+		FlatQuestions:    make([]exportQuestionView, 0, questionCount),
+		Unorganized:      unorganized,
 	}
+
 	for _, category := range categories {
-		fmt.Fprintf(&organized, "### %s\n\n", heading(category))
+		categoryView := exportCategoryGroupView{
+			Name:  heading(category),
+			Types: make([]exportTypeGroupView, 0, len(typesByCategory[category])),
+		}
 		for _, questionType := range typesByCategory[category] {
-			fmt.Fprintf(&organized, "#### %s\n\n", heading(questionType))
+			typeView := exportTypeGroupView{
+				Name:      heading(questionType),
+				Questions: make([]exportQuestionView, 0, len(groups[category][questionType])),
+			}
 			for _, item := range groups[category][questionType] {
 				question := item.question
-				fmt.Fprintf(&organized, "##### 第 %d 题：%s\n\n%s\n\n", item.number, heading(question.Title), modelMarkdown(question.Stem))
+				resolvedKind := inferQuestionKind(question)
+				options := make([]string, 0, len(question.Options))
 				for _, option := range question.Options {
-					fmt.Fprintf(&organized, "- %s\n", modelMarkdown(option))
+					if trimmed := strings.TrimSpace(option); trimmed != "" {
+						options = append(options, modelMarkdown(trimmed))
+					}
 				}
-				if len(question.Options) > 0 {
-					organized.WriteString("\n")
-				}
-
+				knowledgePoints := sanitizeMarkdownItems(question.KnowledgePoints)
+				keyPoints := sanitizeMarkdownItems(question.KeyPoints)
 				referenceAnswer := strings.TrimSpace(question.ReferenceAnswer)
 				if referenceAnswer == "" {
 					referenceAnswer = "待核对"
 				}
-				fmt.Fprintf(&organized, "###### 参考答案与解析\n\n**参考答案：** %s\n\n", modelMarkdown(referenceAnswer))
-				writeMarkdownList(&organized, "知识点", question.KnowledgePoints)
-				writeMarkdownList(&organized, "解析要点", question.KeyPoints)
 				reviewNote := strings.TrimSpace(question.ReviewNote)
 				if reviewNote == "" {
 					reviewNote = "待核对"
 				}
-				fmt.Fprintf(&organized, "**来源：** [原始提交 %d](原始记录.md#record-%d)\n\n**核对说明：** %s\n\n---\n\n", item.recordIndex, item.recordIndex, modelMarkdown(reviewNote))
+				images := resolveQuestionImages(question, item.number, recordAssets[item.recordIndex], imagePolicy)
+				tableImage := "—"
+				if len(images) > 0 {
+					tableImage = fmt.Sprintf("%d 张", len(images))
+				}
+				translation := ""
+				if trimmed := strings.TrimSpace(question.Translation); trimmed != "" {
+					translation = modelMarkdown(trimmed)
+				}
+				qView := exportQuestionView{
+					Number:          item.number,
+					RecordIndex:     item.recordIndex,
+					Title:           heading(question.Title),
+					Stem:            modelMarkdown(question.Stem),
+					Category:        categoryView.Name,
+					Type:            typeView.Name,
+					Kind:            resolvedKind,
+					KindLabel:       questionKindLabel(resolvedKind),
+					TableTitle:      markdownTableCell(question.Title, 36),
+					TableAnswer:     markdownTableCell(referenceAnswer, 40),
+					TableImage:      tableImage,
+					Options:         options,
+					Images:          images,
+					ReferenceAnswer: modelMarkdown(referenceAnswer),
+					AnswerBlock:     formatCodingAnswerBlock(question, resolvedKind),
+					Translation:     translation,
+					AnswerDiagram:   formatAnswerDiagramBlock(question.AnswerDiagram),
+					KnowledgePoints: knowledgePoints,
+					KeyPoints:       keyPoints,
+					ReviewNote:      modelMarkdown(reviewNote),
+				}
+				typeView.Questions = append(typeView.Questions, qView)
+				view.FlatQuestions = append(view.FlatQuestions, qView)
 			}
+			categoryView.Types = append(categoryView.Types, typeView)
 		}
+		view.Categories = append(view.Categories, categoryView)
 	}
 
-	if len(unorganized) > 0 {
-		organized.WriteString("## 尚未结构化的提交\n\n")
-		for _, recordIndex := range unorganized {
-			fmt.Fprintf(&organized, "- [提交 %d：截图与原答案](原始记录.md#record-%d)\n", recordIndex, recordIndex)
-		}
-		organized.WriteString("\n")
+	organized, err := defaultExportSkill().RenderOrganized(view, opts.Template)
+	if err != nil {
+		return "", "", 0, err
 	}
-	return raw.String(), organized.String(), questionCount, nil
+	return raw.String(), organized, questionCount, nil
+}
+
+func sanitizeMarkdownItems(values []string) []string {
+	items := make([]string, 0, len(values))
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			items = append(items, modelMarkdown(trimmed))
+		}
+	}
+	if len(items) == 0 {
+		return []string{"待核对"}
+	}
+	return items
 }

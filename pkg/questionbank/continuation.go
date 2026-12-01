@@ -170,17 +170,19 @@ func (s *Store) ActivateHistoricalSession(id string) (ActivationResult, error) {
 	if hasRunningRecord(target) {
 		return ActivationResult{}, fmt.Errorf("目标分段存在未完成记录，不能继续")
 	}
-	if target.State != Ended && target.State != Exported && target.State != Paused {
+	if target.State != Ended && target.State != Exported && target.State != Paused && target.State != Active {
 		if target.State == Discarded {
 			return ActivationResult{}, fmt.Errorf("已清空分段永久只读，不能继续")
 		}
-		return ActivationResult{}, fmt.Errorf("只有已结束、已导出或已暂停的分段可以继续")
+		return ActivationResult{}, fmt.Errorf("只有已结束、已导出、已暂停或记录中的分段可以继续")
 	}
 
 	if previous != nil && previous.ID == id {
-		target.State = Active
-		if err = s.saveSessionLocked(target, targetBase, nil); err != nil {
-			return ActivationResult{}, err
+		if target.State != Active {
+			target.State = Active
+			if err = s.saveSessionLocked(target, targetBase, nil); err != nil {
+				return ActivationResult{}, err
+			}
 		}
 		s.current = target
 		s.currentBase = targetBase

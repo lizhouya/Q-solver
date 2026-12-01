@@ -538,13 +538,65 @@ func (s *Store) SealCurrent() (string, error) {
 	return s.sealCurrentLocked()
 }
 
+// SealSession seals the specified session (current or non-current active/paused)
+// into Ended state so it can be organized or exported without disturbing s.current.
+func (s *Store) SealSession(id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return "", err
+	}
+	id = strings.TrimSpace(id)
+	if !validID(id) {
+		return "", fmt.Errorf("分段 ID 无效")
+	}
+	if s.current != nil && s.current.ID == id {
+		if s.current.State == Ended || s.current.State == Exported {
+			return s.current.ID, nil
+		}
+		return s.sealCurrentLocked()
+	}
+	session, base, err := s.readSession(id)
+	if err != nil {
+		return "", err
+	}
+	if len(session.Records) == 0 {
+		return "", fmt.Errorf("所选分段暂无记录")
+	}
+	switch session.State {
+	case Ended, Exported:
+		return session.ID, nil
+	case Discarded:
+		return "", fmt.Errorf("已清空的分段不参与导出")
+	case Active, Paused:
+	default:
+		return "", fmt.Errorf("所选分段状态不支持封存")
+	}
+	for _, r := range session.Records {
+		if r.Status == Running {
+			return "", fmt.Errorf("所选分段仍有题目正在处理")
+		}
+	}
+	candidate := cloneSession(session)
+	now := time.Now()
+	candidate.EndedAt = &now
+	candidate.State = Ended
+	if err = s.saveSessionLocked(candidate, base, nil); err != nil {
+		return "", fmt.Errorf("封存所选分段失败: %w", err)
+	}
+	return candidate.ID, nil
+}
+
 // SealCurrentForNext seals the current writable segment without creating its
 // successor. Unlike SealCurrent, it rejects any dirty state that existed when
 // the operation began and treats ended/exported segments as idempotent success.
 func (s *Store) SealCurrentForNext() (SealForNextResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.sealCurrentForNextLocked()
+}
 
+func (s *Store) sealCurrentForNextLocked() (SealForNextResult, error) {
 	result := SealForNextResult{}
 	if err := s.ensureWriteAllowedLocked(); err != nil {
 		return result, err
@@ -596,6 +648,125 @@ func (s *Store) SealCurrentForNext() (SealForNextResult, error) {
 	result.SessionState = Ended
 	result.Sealed = true
 	return result, nil
+}
+
+// PrepareNextSegmentWithMeta seals the current non-empty writable segment (if any)
+// and, when naming metadata is provided, immediately creates (or updates in place
+// if current is already an empty writable segment) a persisted empty active segment
+// so registered exam info survives application restarts before the first screenshot.
+func (s *Store) PrepareNextSegmentWithMeta(meta NextSegmentMeta) (SealForNextResult, *Session, error) {
+	cleaned, err := normalizeNextSegmentMeta(meta)
+	if err != nil {
+		return SealForNextResult{}, nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return SealForNextResult{}, nil, err
+	}
+	if s.dirty || len(s.pending) > 0 {
+		return SealForNextResult{}, nil, fmt.Errorf("当前分段存在未落盘内容，请先重试保存")
+	}
+	if cleaned.IsEmpty() {
+		result, sealErr := s.sealCurrentForNextLocked()
+		if sealErr != nil {
+			return SealForNextResult{}, nil, sealErr
+		}
+		s.nextMeta = NextSegmentMeta{}
+		return result, nil, nil
+	}
+
+	result := SealForNextResult{}
+	if s.current != nil {
+		for _, record := range s.current.Records {
+			if record.Status == Running {
+				return SealForNextResult{}, nil, fmt.Errorf("还有题目正在处理，请完成或取消后再开始下一套")
+			}
+		}
+		result.SessionID = s.current.ID
+		result.PreviousState = s.current.State
+		result.SessionState = s.current.State
+
+		if s.current.State == Active || s.current.State == Paused {
+			if len(s.current.Records) > 0 {
+				sealed, sealErr := s.sealCurrentForNextLocked()
+				if sealErr != nil {
+					return SealForNextResult{}, nil, sealErr
+				}
+				result = sealed
+			} else {
+				// 当前已是未记录题目的空分段，原地更新登记信息并原子落盘，避免产生多余空目录。
+				candidate := cloneSession(s.current)
+				company := cleaned.Company
+				if company == "" {
+					company = s.defaultCompany
+				}
+				kind := cleaned.Type
+				if kind == "" {
+					kind = "综合"
+				}
+				candidate.Name = cleaned.Name
+				candidate.Company = company
+				candidate.Issuer = cleaned.Issuer
+				candidate.Type = kind
+				candidate.NameCustomized = cleaned.Name != ""
+				candidate.State = Active
+				candidate.StartedAt = time.Now()
+				base := s.currentBase
+				if base == "" {
+					base = s.recordsRoot
+				}
+				if saveErr := s.saveSessionLocked(candidate, base, nil); saveErr != nil {
+					return SealForNextResult{}, nil, fmt.Errorf("更新已登记空分段失败: %w", saveErr)
+				}
+				s.current = candidate
+				s.currentBase = base
+				clear(s.pending)
+				s.dirty = false
+				s.lastSave = time.Now()
+				s.nextMeta = NextSegmentMeta{}
+				result.SessionState = Active
+				return result, cloneSession(candidate), nil
+			}
+		}
+	}
+
+	id, err := newID()
+	if err != nil {
+		return SealForNextResult{}, nil, err
+	}
+	company := cleaned.Company
+	if company == "" {
+		company = s.defaultCompany
+	}
+	kind := cleaned.Type
+	if kind == "" {
+		kind = "综合"
+	}
+	candidate := &Session{
+		Version:        currentSessionVersion,
+		ID:             id,
+		Name:           cleaned.Name,
+		Company:        company,
+		Issuer:         cleaned.Issuer,
+		Type:           kind,
+		NameCustomized: cleaned.Name != "",
+		StartedAt:      time.Now(),
+		State:          Active,
+		Records:        []Record{},
+	}
+	if err := s.saveSessionLocked(candidate, s.recordsRoot, nil); err != nil {
+		return SealForNextResult{}, nil, fmt.Errorf("创建已登记空分段失败: %w", err)
+	}
+	s.current = candidate
+	s.currentBase = s.recordsRoot
+	clear(s.pending)
+	s.dirty = false
+	s.lastSave = time.Now()
+	s.nextMeta = NextSegmentMeta{}
+	return result, cloneSession(candidate), nil
 }
 
 func (s *Store) sealCurrentLocked() (string, error) {
@@ -671,7 +842,7 @@ func (s *Store) DeleteCurrent() (string, error) {
 	if s.dirty || len(s.pending) > 0 {
 		return "", fmt.Errorf("当前分段存在未落盘内容，请先重试保存")
 	}
-	if s.current == nil || len(s.current.Records) == 0 {
+	if s.current == nil {
 		return "", fmt.Errorf("当前分段暂无记录")
 	}
 	for _, record := range s.current.Records {
@@ -983,6 +1154,56 @@ func (s *Store) Open(id string) error {
 	return s.saveLocked()
 }
 
+// NormalizeOrphanActiveSessions transitions any non-current session stuck in Active
+// state (e.g., legacy residue or abnormal exit) to Paused and marks leftover Running
+// records as Interrupted so they remain resumable and exportable.
+func (s *Store) NormalizeOrphanActiveSessions() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return err
+	}
+	currentID := ""
+	if s.current != nil {
+		currentID = s.current.ID
+	}
+	seen := make(map[string]bool)
+	for _, base := range append([]string{s.recordsRoot}, s.legacyRoots...) {
+		entries, err := os.ReadDir(base)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			id := entry.Name()
+			if !entry.IsDir() || !validID(id) || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if id == currentID {
+				continue
+			}
+			session, readErr := s.readSessionFromBase(base, id)
+			if readErr != nil || session.State != Active {
+				continue
+			}
+			candidate := cloneSession(session)
+			candidate.State = Paused
+			for i := range candidate.Records {
+				if candidate.Records[i].Status == Running {
+					candidate.Records[i].Status = Interrupted
+				}
+			}
+			if saveErr := s.saveSessionLocked(candidate, base, nil); saveErr != nil {
+				return saveErr
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) List() ([]SessionInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1068,6 +1289,88 @@ func (s *Store) RenameSession(id, name string) (SessionInfo, error) {
 			return SessionInfo{}, err
 		}
 		target = session
+	}
+
+	return SessionInfo{
+		ID:              target.ID,
+		Name:            target.Name,
+		Company:         target.Company,
+		Issuer:          target.Issuer,
+		Type:            target.Type,
+		NameCustomized:  target.NameCustomized,
+		State:           target.State,
+		Count:           len(target.Records),
+		StartedAt:       target.StartedAt.Format(time.RFC3339Nano),
+		ExportDirectory: target.ExportDirectory,
+	}, nil
+}
+
+// UpdateSessionInfo 更新指定分段的名称、招聘单位、出题方与题目类型并立即原子落盘。
+// 支持 active / paused / ended / exported 状态，拒绝已清空（discarded）分段。
+func (s *Store) UpdateSessionInfo(id string, meta NextSegmentMeta) (SessionInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureWriteAllowedLocked(); err != nil {
+		return SessionInfo{}, err
+	}
+	id = strings.TrimSpace(id)
+	if !validID(id) {
+		return SessionInfo{}, fmt.Errorf("分段 ID 无效")
+	}
+	cleaned, err := normalizeNextSegmentMeta(meta)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	if cleaned.Name == "" {
+		return SessionInfo{}, fmt.Errorf("请填写分段名称")
+	}
+	kind := cleaned.Type
+	if kind == "" {
+		kind = "综合"
+	}
+
+	var target *Session
+	if s.current != nil && s.current.ID == id {
+		if s.current.State == Discarded {
+			return SessionInfo{}, fmt.Errorf("已清空分段永久只读，不能编辑信息")
+		}
+		candidate := cloneSession(s.current)
+		candidate.Name = cleaned.Name
+		candidate.Company = cleaned.Company
+		candidate.Issuer = cleaned.Issuer
+		candidate.Type = kind
+		candidate.NameCustomized = true
+		base := s.currentBase
+		if base == "" {
+			base = s.recordsRoot
+		}
+		if err := s.saveSessionLocked(candidate, base, s.pending); err != nil {
+			return SessionInfo{}, err
+		}
+		s.current = candidate
+		s.currentBase = base
+		clear(s.pending)
+		s.dirty = false
+		s.lastSave = time.Now()
+		target = candidate
+	} else {
+		session, base, readErr := s.readSession(id)
+		if readErr != nil {
+			return SessionInfo{}, readErr
+		}
+		if session.State == Discarded {
+			return SessionInfo{}, fmt.Errorf("已清空分段永久只读，不能编辑信息")
+		}
+		candidate := cloneSession(session)
+		candidate.Name = cleaned.Name
+		candidate.Company = cleaned.Company
+		candidate.Issuer = cleaned.Issuer
+		candidate.Type = kind
+		candidate.NameCustomized = true
+		if err := s.saveSessionLocked(candidate, base, nil); err != nil {
+			return SessionInfo{}, err
+		}
+		target = candidate
 	}
 
 	return SessionInfo{

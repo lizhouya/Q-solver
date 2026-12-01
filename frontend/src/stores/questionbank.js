@@ -33,6 +33,8 @@ const emptyExportDraft = () => ({
   nameCustomized: false,
   directory: '',
   autoOrganize: false,
+  template: 'auto',
+  imagePolicy: 'visual_only',
   numberedPrefix: '',
   count: 0,
   startedAt: '',
@@ -60,6 +62,8 @@ function normalizeExportDraft(value) {
     ...emptyExportDraft(),
     ...(value || {}),
     autoOrganize: value?.autoOrganize === true,
+    template: value?.template || 'auto',
+    imagePolicy: value?.imagePolicy || 'visual_only',
     nameCustomized: value?.nameCustomized === true,
     suggestionConflict: value?.suggestionConflict === true,
     organizeReady: value?.organizeReady === true,
@@ -304,7 +308,8 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
   async function continueSession(id) {
     if (!id || continueSessionWorking.value || busy.value) return false
     const session = sessions.value.find(item => item.id === id)
-    if (!session || !['ended', 'exported', 'paused'].includes(session.state)) return false
+    if (session && !['ended', 'exported', 'paused', 'active'].includes(session.state)) return false
+    if (!session && sessions.value.length > 0) return false
     const version = ++continuationRequestVersion
     continueSessionWorking.value = id
     error.value = ''
@@ -546,6 +551,8 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
       if (version !== exportRequestVersion || !exportVisible.value) return false
       Object.assign(exportDraft, normalizeExportDraft(draft))
       exportDraft.autoOrganize = localDraft.autoOrganize
+      if (localDraft.template) exportDraft.template = localDraft.template
+      if (localDraft.imagePolicy) exportDraft.imagePolicy = localDraft.imagePolicy
       if (localDraft.directory) exportDraft.directory = localDraft.directory
       for (const field of ['company', 'issuer', 'type']) {
         if (touched[field]) exportDraft[field] = localDraft[field]
@@ -639,6 +646,8 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
       directory: exportDraft.directory.trim(),
       autoOrganize: exportDraft.autoOrganize === true,
       allowPartial: allowPartial === true,
+      template: exportDraft.template || 'auto',
+      imagePolicy: exportDraft.imagePolicy || 'visual_only',
     }
     exportSubmitting.value = true
     exportError.value = ''
@@ -804,6 +813,40 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     return Boolean(updated)
   }
 
+  async function updateSessionInfo(id, meta = {}) {
+    const trimmedName = String(meta?.name || '').trim()
+    if (!id || !trimmedName) {
+      ui.showToast('请填写分段名称', 'warning')
+      return false
+    }
+    const payload = {
+      name: trimmedName,
+      company: String(meta?.company || '').trim(),
+      issuer: String(meta?.issuer || '').trim(),
+      type: String(meta?.type || '').trim(),
+    }
+    const updated = await run(
+      () => typeof api.updateQuestionBankSessionInfo === 'function'
+        ? api.updateQuestionBankSessionInfo(id, payload)
+        : api.renameQuestionBankSession(id, payload.name),
+      { successMessage: '分段信息已更新' },
+    )
+    if (updated) {
+      const resolved = {
+        name: updated?.name || payload.name,
+        company: updated?.company ?? payload.company,
+        issuer: updated?.issuer ?? payload.issuer,
+        type: updated?.type ?? payload.type,
+      }
+      if (typeof solution.updateSessionMeta === 'function') {
+        solution.updateSessionMeta(id, resolved)
+      } else {
+        solution.updateSessionName?.(id, resolved.name)
+      }
+    }
+    return Boolean(updated)
+  }
+
   async function deleteArchivedSession(id, confirmed) {
     if (!id || !confirmed) return false
     const deleted = await run(
@@ -934,6 +977,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     retrySave,
     cancelOrganizing,
     renameSession,
+    updateSessionInfo,
     deleteArchivedSession,
     deleteRecord,
     openExportDirectory,

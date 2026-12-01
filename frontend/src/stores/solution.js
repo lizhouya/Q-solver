@@ -158,6 +158,22 @@ export const useSolutionStore = defineStore('solution', () => {
     return updated
   }
 
+  function updateSessionMeta(sessionId, meta = {}) {
+    const targetId = String(sessionId || '').trim()
+    if (!targetId) return false
+    let updated = false
+    history.value.forEach(item => {
+      if (item?.sessionId === targetId) {
+        if (typeof meta.name === 'string' && meta.name.trim()) item.name = meta.name.trim()
+        if (typeof meta.company === 'string') item.company = meta.company.trim()
+        if (typeof meta.issuer === 'string') item.issuer = meta.issuer.trim()
+        if (typeof meta.type === 'string') item.type = meta.type.trim()
+        updated = true
+      }
+    })
+    return updated
+  }
+
   function getSummary(item) {
     if (!item) return ''
     if (!item.rounds?.length) return item.summary || ''
@@ -338,6 +354,10 @@ export const useSolutionStore = defineStore('solution', () => {
       contextQuality: continuation.contextQuality || '',
       contextWarning: continuation.contextWarning || '',
       name: detail.name || [detail.company, detail.issuer, detail.type].filter(Boolean).join('_') || '笔试题库',
+      company: detail.company || '',
+      issuer: detail.issuer || '',
+      type: detail.type || '',
+      startedAt: detail.startedAt || '',
       state: detail.state,
       time: detail.startedAt ? new Date(detail.startedAt).toLocaleTimeString() : new Date().toLocaleTimeString(),
       rounds: (detail.records || []).map(normalizeArchivedRound),
@@ -1018,7 +1038,7 @@ export const useSolutionStore = defineStore('solution', () => {
     solveControlBusy, solveControlError, currentSolveMode,
     isThinking, thinkingStatusText, thinkingExpanded, isThinkingStalled,
     normalizeErrorDetail, streamingHtml, errorState, historyEntries, currentRounds, currentHistoryItem, isViewingStreamTarget,
-    renderMarkdown, getSummary, getRoundSummary, updateSessionName, getRoundsCount, getFullContent, getThinkingPreview,
+    renderMarkdown, getSummary, getRoundSummary, updateSessionName, updateSessionMeta, getRoundsCount, getFullContent, getThinkingPreview,
     selectHistory, selectHistoryEntry, isHistoryEntrySelected,
     handleStreamStart, handleStreamChunk, handleThinkingChunk,
     handleSolution, handleInlineError, clearInlineError, retryRound, cancelCurrentSolve,

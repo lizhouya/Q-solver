@@ -34,6 +34,29 @@ func (a *App) RenameQuestionBankSession(id, name string) (questionbank.SessionIn
 	return info, nil
 }
 
+// UpdateQuestionBankSessionInfo 修改指定分段的名称、招聘单位、出题方与题目类型并立即落盘。
+func (a *App) UpdateQuestionBankSessionInfo(id string, meta questionbank.NextSegmentMeta) (questionbank.SessionInfo, error) {
+	b := a.questionBank
+	if b == nil {
+		return questionbank.SessionInfo{}, fmt.Errorf("题库服务不可用")
+	}
+	b.mu.Lock()
+	if err := a.bankAvailableLocked(); err != nil {
+		b.mu.Unlock()
+		return questionbank.SessionInfo{}, err
+	}
+	info, err := b.store.UpdateSessionInfo(id, meta)
+	if err == nil {
+		b.message = "分段信息已更新"
+	}
+	b.mu.Unlock()
+	if err != nil {
+		return questionbank.SessionInfo{}, err
+	}
+	a.notifyQuestionBank()
+	return info, nil
+}
+
 // DeleteQuestionBankSession 永久删除已归档的历史分段（需显式确认；严禁删除活动/待恢复分段）。
 func (a *App) DeleteQuestionBankSession(id string, confirmed bool) error {
 	if !confirmed {

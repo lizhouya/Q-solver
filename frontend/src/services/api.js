@@ -70,6 +70,7 @@ export const api = {
   getQuestionBankRecordImage: (sessionId, recordId, index) => callApp('GetQuestionBankRecordImage', sessionId, recordId, index),
   continueQuestionBankSession: (id) => callApp('ContinueQuestionBankSession', id),
   renameQuestionBankSession: (id, name) => callApp('RenameQuestionBankSession', id, name),
+  updateQuestionBankSessionInfo: (id, meta) => callApp('UpdateQuestionBankSessionInfo', id, meta),
   deleteQuestionBankSession: (id, confirmed) => callApp('DeleteQuestionBankSession', id, confirmed),
   deleteQuestionBankRecord: (sessionId, recordId, confirmed) => callApp('DeleteQuestionBankRecord', sessionId, recordId, confirmed),
   openQuestionBankExportDirectory: (dir) => callApp('OpenQuestionBankExportDirectory', dir),

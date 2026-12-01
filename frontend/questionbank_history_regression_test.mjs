@@ -508,16 +508,22 @@ const panel = fs.readFileSync(new URL('./src/components/QuestionBankPanel.vue', 
 assert.equal(panel.includes('v-html'), false)
 assert.ok(panel.includes('@click.stop="bank.exportSession(session.id)"'))
 assert.ok(panel.includes('@click="browseSession(session.id)"'))
-assert.ok(panel.includes('detailPanel.value?.scrollIntoView'))
+assert.ok(panel.includes('class="qb-detail-overlay"'))
+assert.ok(panel.includes('class="qb-detail-dialog"'))
+assert.ok(panel.includes('detailPanel.value?.focus'))
+assert.ok(panel.includes('closeDetailModal'))
+assert.ok(panel.includes('detailLightboxSrc'))
 assert.ok(panel.includes('session.id === bank.selectedSessionId && bank.detailLoading">正在读取'))
 assert.ok(panel.includes('session.id === bank.sessionDetail?.id">正在浏览'))
 assert.ok(panel.includes('session.id === bank.selectedSessionId && bank.detailError">读取失败'))
 assert.ok(panel.includes('该分段没有提交记录，因此没有可显示的题目或答案'))
-assert.ok(panel.includes("Number(session.count || 0) > 0 && ['ended', 'exported', 'paused'].includes(session.state)"))
+assert.ok(panel.includes("session?.id && Number(session.count || 0) > 0 && ['ended', 'exported', 'paused', 'active'].includes(session.state)"))
 assert.ok(panel.includes('导出本段…'))
 assert.ok(panel.includes('打开文件夹'))
 assert.ok(panel.includes('复制路径'))
-assert.ok(panel.includes('重命名'))
+assert.ok(panel.includes('编辑信息'))
+assert.ok(panel.includes('招聘单位'))
+assert.ok(panel.includes('题目类型'))
 assert.ok(panel.includes('确认删除'))
 assert.ok(panel.includes('background: var(--surface-popover);'))
 assert.equal(panel.includes('window.confirm('), false)
@@ -657,5 +663,67 @@ assert.equal(await h.store.deleteRecord('session-a', 'rec-1', true), true)
 assert.deepEqual(h.calls.at(-1), ['delete-record', 'session-a', 'rec-1', true])
 void removedRounds
 void updatedNames
+
+// Change 055：导出弹窗支持 Skill 模板与配图策略选择，整理刷新不覆盖用户选择并随导出请求透传。
+h = setup()
+await h.store.refresh()
+h.setDraft(baseDraft({ autoOrganize: true, organizeReady: false }))
+await h.store.openExport()
+assert.equal(h.store.exportDraft.template, 'auto')
+assert.equal(h.store.exportDraft.imagePolicy, 'visual_only')
+h.store.exportDraft.template = 'compact-review'
+h.store.exportDraft.imagePolicy = 'all'
+assert.equal(await h.store.submitExport(), true)
+h.setDraft(baseDraft({
+  autoOrganize: true,
+  organizeOutcome: 'complete',
+  eligibleOrganize: 2,
+  organizedRecords: 2,
+  structuredQuestions: 4,
+  organizeReady: true,
+  pendingOrganize: 0,
+  template: 'auto',
+  imagePolicy: 'visual_only',
+}))
+h.setStatus(baseStatus({ organizing: false }))
+await h.store.refresh()
+assert.equal(h.store.exportDraft.template, 'compact-review')
+assert.equal(h.store.exportDraft.imagePolicy, 'all')
+assert.equal(await h.store.submitExport(), true)
+assert.equal(h.calls.at(-1)[0], 'export')
+assert.equal(h.calls.at(-1)[1].template, 'compact-review')
+assert.equal(h.calls.at(-1)[1].imagePolicy, 'all')
+
+assert.ok(modal.includes('qb-skill-options'))
+assert.ok(modal.includes('整理模板（Skill）'))
+assert.ok(modal.includes('配图策略'))
+assert.ok(modal.includes('visual_only'))
+assert.ok(modal.includes('compact-review'))
+assert.ok(modal.includes('english-speaking'))
+assert.ok(panel.includes('registeredEmptySessionHint'))
+assert.ok(panel.includes('已登记空分段：'))
+assert.ok(nextExamConfirm.includes('立即生成已登记空分段，重启不丢失'))
+
+// Change 058：支持编辑分段名称/单位/出题方/题型；主界面分段头栏始终可见（含空分段）；支持继续残留 active 分段。
+const updatedMetas = []
+h = setup({
+  updateQuestionBankSessionInfo: async (id, meta) => {
+    h.calls.push(['update-info', id, { ...meta }])
+    return { id, ...meta }
+  },
+})
+h.store.visible = true
+assert.equal(await h.store.updateSessionInfo('session-a', { name: '  ', company: '华为' }), false)
+assert.equal(await h.store.updateSessionInfo('session-a', { name: '华为销服_综合', company: '华为', issuer: '北森', type: '综合测评' }), true)
+assert.deepEqual(h.calls.at(-1), ['update-info', 'session-a', { name: '华为销服_综合', company: '华为', issuer: '北森', type: '综合测评' }])
+assert.ok(apiSource.includes("updateQuestionBankSessionInfo: (id, meta) => callApp('UpdateQuestionBankSessionInfo', id, meta)"))
+assert.ok(solveView.includes('activeSessionHeader'))
+assert.ok(solveView.includes('activeSessionMetaChips'))
+assert.ok(solveView.includes('session-edit-bar'))
+assert.ok(solveView.includes(':segmentName="activeSessionHeader?.name || \'\'"'))
+const emptyState = fs.readFileSync(new URL('./src/components/EmptyState.vue', import.meta.url), 'utf8')
+assert.ok(emptyState.includes('empty-segment-note'))
+assert.ok(emptyState.includes('下一次截图解题将直接写入本分段'))
+void updatedMetas
 
 console.log('Question bank history regression tests passed')

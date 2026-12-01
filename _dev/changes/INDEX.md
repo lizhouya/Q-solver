@@ -62,6 +62,10 @@
 | `052` | unified-exam-naming-and-export-ux（套题命名全流程复用与导出弹窗极简化重构） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `052-unified-exam-naming-and-export-ux/` |
 | `053` | round-delete-and-screenshot-lightbox（历史轮次单条删减编辑与截图放大预览灯箱） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `053-round-delete-and-screenshot-lightbox/` |
 | `054` | screenshot-click-zoom-and-segment-bar（截图点击直放大与轮次/分段操作栏职责分离） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-11-30 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `054-screenshot-click-zoom-and-segment-bar/` |
+| `055` | questionbank-export-skill（题库导出双轨 Skill 化、6 类题型区分与图形题按需配图） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-12-01 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `055-questionbank-export-skill/` |
+| `056` | persistent-next-exam-segment（开始下一套立即持久化已登记信息的空分段，重启不丢失） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-12-01 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `056-persistent-next-exam-segment/` |
+| `057` | segment-detail-modal（题库分段详情改为独立居中浏览窗口并支持截图点击放大） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-12-01 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `057-segment-detail-modal/` |
+| `058` | segment-meta-and-active-recovery（分段元信息编辑、主界面分段信息常驻与残留活跃段恢复） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-12-01 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `058-segment-meta-and-active-recovery/` |
 
 > `030` 由用户在阶段二任务中显式指定；`029` 后续按最小未用编号分配给构建产物生命周期治理。
 

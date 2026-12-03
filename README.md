@@ -6,8 +6,8 @@
   <p>基于 <a href="https://github.com/jym66/Q-solver">jym66/Q-solver</a> 深度二次开发，在原版隐身悬浮解题基础上，全面升级<strong>主辅双路 + 备用兜底模型编排</strong>、<strong>双语分栏与笔试题库工作流</strong>、<strong>手机/平板实时同步</strong>以及<strong>全键盘快捷键录制</strong>。</p>
 
   <p>
-    <a href="https://github.com/lizhouya/Q-solver/stargazers"><img src="https://img.shields.io/github/stars/lizhouya/Q-solver?color=ffcb6b&style=for-the-badge&labelColor=30363d" alt="Stars"></a>
-    <a href="https://github.com/lizhouya/Q-solver/releases"><img src="https://img.shields.io/github/v/release/lizhouya/Q-solver?include_prereleases&color=89d185&style=for-the-badge&labelColor=30363d" alt="Release"></a>
+    <a href="https://github.com/Dabuguo9jiaru/Q-solver-plus/stargazers"><img src="https://img.shields.io/github/stars/Dabuguo9jiaru/Q-solver-plus?color=ffcb6b&style=for-the-badge&labelColor=30363d" alt="Stars"></a>
+    <a href="https://github.com/Dabuguo9jiaru/Q-solver-plus/releases"><img src="https://img.shields.io/github/v/release/Dabuguo9jiaru/Q-solver-plus?include_prereleases&color=89d185&style=for-the-badge&labelColor=30363d" alt="Release"></a>
     <a href="https://github.com/jym66/Q-solver"><img src="https://img.shields.io/badge/Forked%20from-jym66%2FQ--solver-58a6ff?style=for-the-badge&labelColor=30363d" alt="Forked from jym66/Q-solver"></a>
     <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=30363d" alt="Go">
     <img src="https://img.shields.io/badge/Vue-3.x-4FC08D?style=for-the-badge&logo=vue.js&logoColor=white&labelColor=30363d" alt="Vue">
@@ -28,7 +28,7 @@
 ---
 
 > [!IMPORTANT]
-> **Fork 来源与致谢**：本项目 **Q-Solver Plus**（[lizhouya/Q-solver](https://github.com/lizhouya/Q-solver)）Fork 自开源项目 **[jym66/Q-solver](https://github.com/jym66/Q-solver)**，感谢原作者 [@jym66](https://github.com/jym66) 打造的优秀基础架构。本项目完整保留上游 **CC BY-NC 4.0** 许可协议，仅供非商业个人学习与研究使用。
+> **Fork 来源与致谢**：本项目 **Q-Solver Plus**（[Dabuguo9jiaru/Q-solver-plus](https://github.com/Dabuguo9jiaru/Q-solver-plus)）Fork 自开源项目 **[jym66/Q-solver](https://github.com/jym66/Q-solver)**，感谢原作者 [@jym66](https://github.com/jym66) 打造的优秀基础架构。本项目完整保留上游 **CC BY-NC 4.0** 许可协议，仅供非商业个人学习与研究使用。
 
 ---
 
@@ -102,7 +102,7 @@
 
 ### 方式一：下载预编译版本
 
-前往 [Releases 页面](https://github.com/lizhouya/Q-solver/releases) 下载 Windows x64 预编译包（附 `SHA256SUMS`）。升级前请正常退出旧版本并备份个人配置与题库目录。
+前往 [Releases 页面](https://github.com/Dabuguo9jiaru/Q-solver-plus/releases) 下载 Windows x64 预编译包（附 `SHA256SUMS`）。升级前请正常退出旧版本并备份个人配置与题库目录。
 
 > [!NOTE]
 > 如需获取上游原版发行包，请前往原仓库 [jym66/Q-solver Releases](https://github.com/jym66/Q-solver/releases)。
@@ -114,8 +114,8 @@
 ```bash
 go install github.com/wailsapp/wails/v2/cmd/wails@latest
 
-git clone https://github.com/lizhouya/Q-solver.git
-cd Q-solver
+git clone https://github.com/Dabuguo9jiaru/Q-solver-plus.git
+cd Q-solver-plus
 npm --prefix frontend ci
 
 # 开发模式运行

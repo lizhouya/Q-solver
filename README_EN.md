@@ -6,8 +6,8 @@
   <p>An enhanced fork of <a href="https://github.com/jym66/Q-solver">jym66/Q-solver</a> featuring multi-model orchestration (Primary + Secondary + Fallback), bilingual solving cards, full question-bank archiving &amp; export skills, mobile/tablet real-time sync, and recordable global hotkeys.</p>
 
   <p>
-    <a href="https://github.com/lizhouya/Q-solver/stargazers"><img src="https://img.shields.io/github/stars/lizhouya/Q-solver?color=ffcb6b&style=for-the-badge&labelColor=30363d" alt="Stars"></a>
-    <a href="https://github.com/lizhouya/Q-solver/releases"><img src="https://img.shields.io/github/v/release/lizhouya/Q-solver?include_prereleases&color=89d185&style=for-the-badge&labelColor=30363d" alt="Release"></a>
+    <a href="https://github.com/Dabuguo9jiaru/Q-solver-plus/stargazers"><img src="https://img.shields.io/github/stars/Dabuguo9jiaru/Q-solver-plus?color=ffcb6b&style=for-the-badge&labelColor=30363d" alt="Stars"></a>
+    <a href="https://github.com/Dabuguo9jiaru/Q-solver-plus/releases"><img src="https://img.shields.io/github/v/release/Dabuguo9jiaru/Q-solver-plus?include_prereleases&color=89d185&style=for-the-badge&labelColor=30363d" alt="Release"></a>
     <a href="https://github.com/jym66/Q-solver"><img src="https://img.shields.io/badge/Forked%20from-jym66%2FQ--solver-58a6ff?style=for-the-badge&labelColor=30363d" alt="Forked from jym66/Q-solver"></a>
     <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=30363d" alt="Go">
     <img src="https://img.shields.io/badge/Vue-3.x-4FC08D?style=for-the-badge&logo=vue.js&logoColor=white&labelColor=30363d" alt="Vue">
@@ -28,7 +28,7 @@
 ---
 
 > [!IMPORTANT]
-> **Upstream Attribution**: **Q-Solver Plus** ([lizhouya/Q-solver](https://github.com/lizhouya/Q-solver)) is forked from **[jym66/Q-solver](https://github.com/jym66/Q-solver)** by [@jym66](https://github.com/jym66). It retains the original **CC BY-NC 4.0** non-commercial license for personal learning and research only.
+> **Upstream Attribution**: **Q-Solver Plus** ([Dabuguo9jiaru/Q-solver-plus](https://github.com/Dabuguo9jiaru/Q-solver-plus)) is forked from **[jym66/Q-solver](https://github.com/jym66/Q-solver)** by [@jym66](https://github.com/jym66). It retains the original **CC BY-NC 4.0** non-commercial license for personal learning and research only.
 
 ---
 
@@ -69,7 +69,7 @@
 ## Quick Start
 
 ### Download Prebuilt Release
-Grab the latest Windows x64 build from [Releases](https://github.com/lizhouya/Q-solver/releases). For upstream releases, see [jym66/Q-solver Releases](https://github.com/jym66/Q-solver/releases).
+Grab the latest Windows x64 build from [Releases](https://github.com/Dabuguo9jiaru/Q-solver-plus/releases). For upstream releases, see [jym66/Q-solver Releases](https://github.com/jym66/Q-solver/releases).
 
 ### Build from Source
 Requirements: **Go 1.25+**, **Node.js 22+**, **Wails CLI v2**.
@@ -77,8 +77,8 @@ Requirements: **Go 1.25+**, **Node.js 22+**, **Wails CLI v2**.
 ```bash
 go install github.com/wailsapp/wails/v2/cmd/wails@latest
 
-git clone https://github.com/lizhouya/Q-solver.git
-cd Q-solver
+git clone https://github.com/Dabuguo9jiaru/Q-solver-plus.git
+cd Q-solver-plus
 npm --prefix frontend ci
 
 wails dev

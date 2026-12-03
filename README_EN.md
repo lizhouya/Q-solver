@@ -1,27 +1,34 @@
 <div align="center">
-  <img src="assets/banner.jpg" alt="Q-Solver Banner" width="100%">
+  <img src="assets/banner.jpg" alt="Q-Solver Plus Banner" width="100%">
 
-  <h1>Q-Solver</h1>
-  <p><strong>An AI desktop problem-solving assistant.</strong></p>
-  <p>Capture a question, keep the window floating, and get answers fast. Supports hidden mode, click-through, and low-distraction use with your own API key.</p>
+  <h1>Q-Solver Plus</h1>
+  <p><strong>AI Desktop Problem-Solving & Question-Bank Archive Assistant.</strong></p>
+  <p>An enhanced fork of <a href="https://github.com/jym66/Q-solver">jym66/Q-solver</a> adding full question-bank archiving &amp; export skills, mobile/tablet real-time sync, 20 encrypted API connection profiles, bilingual layout, and multi-model workflows.</p>
 
   <p>
-    <a href="https://github.com/jym66/Q-solver/stargazers"><img src="https://img.shields.io/github/stars/jym66/Q-solver?color=ffcb6b&style=for-the-badge&labelColor=30363d" alt="Stars"></a>
+    <a href="https://github.com/lizhouya/Q-solver/stargazers"><img src="https://img.shields.io/github/stars/lizhouya/Q-solver?color=ffcb6b&style=for-the-badge&labelColor=30363d" alt="Stars"></a>
     <a href="https://github.com/lizhouya/Q-solver/releases"><img src="https://img.shields.io/github/v/release/lizhouya/Q-solver?include_prereleases&color=89d185&style=for-the-badge&labelColor=30363d" alt="Release"></a>
+    <a href="https://github.com/jym66/Q-solver"><img src="https://img.shields.io/badge/Forked%20from-jym66%2FQ--solver-58a6ff?style=for-the-badge&labelColor=30363d" alt="Forked from jym66/Q-solver"></a>
     <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=30363d" alt="Go">
     <img src="https://img.shields.io/badge/Vue-3.x-4FC08D?style=for-the-badge&logo=vue.js&logoColor=white&labelColor=30363d" alt="Vue">
     <img src="https://img.shields.io/badge/Wails-v2-E30613?style=for-the-badge&logo=wails&logoColor=white&labelColor=30363d" alt="Wails">
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS">
     <img src="https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows">
+    <img src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS">
+    <img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey?style=flat-square" alt="CC BY-NC 4.0">
   </p>
 
   <p>
     <a href="README.md">中文</a>
   </p>
 </div>
+
+---
+
+> [!IMPORTANT]
+> **Upstream Attribution**: **Q-Solver Plus** ([lizhouya/Q-solver](https://github.com/lizhouya/Q-solver)) is forked from **[jym66/Q-solver](https://github.com/jym66/Q-solver)** by [@jym66](https://github.com/jym66). It retains the original **CC BY-NC 4.0** non-commercial license for personal learning and research only.
 
 ---
 

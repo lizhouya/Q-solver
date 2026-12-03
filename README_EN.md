@@ -58,7 +58,10 @@
 ### 5. Multi-Model Orchestration (Lane 1 + Lane 2 + Fallback)
 <img src="assets/ui-model-orchestration.png" alt="Q-Solver Plus Model Orchestration" width="100%">
 
-### 6. Click-to-Record Global Hotkeys
+### 6. Multi-Device Output & Mobile LAN Sync
+<img src="assets/ui-display-mobile-sync.png" alt="Q-Solver Plus Mobile LAN Sync" width="100%">
+
+### 7. Click-to-Record Global Hotkeys
 <img src="assets/ui-hotkeys-settings.png" alt="Q-Solver Plus Global Hotkeys" width="100%">
 
 ---

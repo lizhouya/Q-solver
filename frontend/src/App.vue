@@ -1,6 +1,16 @@
 <template>
   <TopBar @openSettings="settingsStore.openSettings" />
 
+  <div v-if="updateBanner.visible" class="update-banner" role="status">
+    <span class="update-banner-text">
+      发现新版本 <strong>v{{ updateBanner.latestVersion }}</strong>（当前 v{{ updateBanner.currentVersion }}）
+    </span>
+    <div class="update-banner-actions">
+      <button class="update-banner-btn primary" @click="openReleasePage">前往更新</button>
+      <button class="update-banner-btn" @click="updateBanner.visible = false">稍后</button>
+    </div>
+  </div>
+
   <WelcomeView v-if="!ui.hasStarted && solution.history.length === 0" />
   <SolveView v-else />
 
@@ -42,7 +52,7 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, reactive } from 'vue'
 import TopBar from './components/TopBar.vue'
 import WelcomeView from './components/WelcomeView.vue'
 import SolveView from './components/SolveView.vue'
@@ -69,6 +79,21 @@ const settingsStore = useSettingsStore()
 const solution = useSolutionStore()
 const questionBank = useQuestionBankStore()
 const mobile = useMobileStore()
+
+const updateBanner = reactive({
+  visible: false,
+  currentVersion: '',
+  latestVersion: '',
+  releaseUrl: '',
+})
+
+async function openReleasePage() {
+  try {
+    await api.openUpdateURL(updateBanner.releaseUrl)
+  } catch (error) {
+    ui.showToast(`打开更新页失败：${error?.message || String(error)}`, 'error', 2500)
+  }
+}
 
 async function requestMobileClearFromShortcut() {
   if (mobile.busy || mobile.pendingAction) return false
@@ -106,6 +131,21 @@ onMounted(() => {
   settingsStore.loadSettings().then(() => {
     settingsStore.resetStatus()
   })
+
+  // 启动 2.5 秒后静默检查 GitHub 新版本，离线或失败不打扰用户
+  setTimeout(async () => {
+    try {
+      const info = await api.checkForUpdate()
+      if (info && info.hasUpdate) {
+        updateBanner.currentVersion = info.currentVersion || ''
+        updateBanner.latestVersion = info.latestVersion || ''
+        updateBanner.releaseUrl = info.releaseUrl || ''
+        updateBanner.visible = true
+      }
+    } catch {
+      // 静默忽略网络异常
+    }
+  }, 2500)
 
   on('key-recorded', (data) => {
     if (data && data.action) {
@@ -409,6 +449,47 @@ onMounted(() => {
 .overlay-fade-leave-to { opacity: 0; }
 .overlay-fade-enter-from .warn-dialog,
 .overlay-fade-leave-to .warn-dialog { transform: scale(0.95) translateY(8px); }
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 12px 0;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  border: 1px solid var(--accent);
+  font-size: 12px;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.update-banner-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.update-banner-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.update-banner-btn.primary:hover {
+  background: var(--accent-hover);
+}
 
 .disclaimer {
   text-align: center;

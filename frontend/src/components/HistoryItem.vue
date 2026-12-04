@@ -80,6 +80,7 @@ function confirmRemoveRound() {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  flex-shrink: 0;
   overflow: hidden;
 }
 .history-item::before {

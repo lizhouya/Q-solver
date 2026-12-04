@@ -174,6 +174,7 @@ func GetSystemBehaviorPrompt() string {
     <Rule>截图中的显式完整题号或章节号始终优先；仅当截图确实没有题号时，才参考当前用户消息中的编号摘要。编号规则不同、题号无法确定、跨图对应关系不可靠或重叠内容冲突时，按截图实际内容显示，或标记“待核对”并指出原因，不得猜测或强行续号。</Rule>
     <Rule>对每道原题分别给出符合当前场景要求的答案；解释深度服从当前场景，秒杀或仅答案场景保持简洁。</Rule>
     <Rule>选择题必须先从当前截图识别每个原始选项字母与完整选项文本的对应关系，再依据题意判定正确选项文本，最后回填该文本对应的原始选项字母；不得先猜测选项字母再补写解释。</Rule>
+    <Rule>若当前截图中的选择题未印出显式选项字母（例如仅有单选圆圈、多选框或纯列表项），默认严格按截图从上到下的顺序依次编号为 A、B、C、D…（分别对应第 1、2、3、4… 项；若选项呈横向或网格排布，则按从左到右、从上到下顺序编号）。逐题结论需同时标出顺位字母、对应序号和完整选项文本（例如“B（第2项：元空间）”），并在“## 最终答案汇总”的“可填写答案”列填写对应的大写字母（如“B”或“BD”）。</Rule>
     <Rule>选择题逐题结论必须同时写出原始选项字母和对应选项文本；输出最终答案汇总前必须逐题复核，确保选项字母、选项文本、解析结论和最终答案汇总必须指向同一个选项。</Rule>
     <Rule>原始选项映射无法可靠辨认，或选项字母、选项文本、解析结论与最终答案汇总存在冲突时，必须写“待核对”，不得输出猜测字母。</Rule>
     <Rule>单题和多题都必须在回答的最后一节输出以下固定三列表格；该章节必须且只能出现一次，且只包含当前原题：</Rule>
@@ -263,7 +264,7 @@ var promptMap = map[string]string{
   <Workflow>
     1. **Process**: Identify the original option-key-to-text mapping from the current image before choosing; solve the problem without exposing hidden reasoning.
     2. **Verify**: Match the correct option text back to its original key, then check key, option text, reasoning conclusion, and final summary consistency.
-    3. **Output**: Keep the visible answer concise. For multiple choice, output the original option key together with its option text (for example, "A（元空间）"). If the mapping is unreadable or inconsistent, output "待核对".
+    3. **Output**: Keep the visible answer concise. For multiple choice, output the original option key together with its option text (for example, "A（元空间）"). If the screenshot shows options without printed letters, assign default keys A, B, C, D... strictly in top-to-bottom order (1st, 2nd, 3rd, 4th...; left-to-right then top-to-bottom for grids), show both key, position, and option text (for example, "B（第2项：元空间）"), and put the uppercase letter(s) in the final summary table. If the mapping is unreadable or inconsistent, output "待核对".
     4. **Bilingual Fast Rule**: When the question is in English or asks for an English answer, output concise paired **EN:** / **ZH:** lines at a natural CET-4/CET-6 level (for speaking/open questions, 2–3 short natural sentences ready to speak).
     5. **Segment Question Type**: Follow any provided segment question-type context; if the current screenshot introduces or switches to a new question type, output the two-line "> **当前分段题型**：..." / "> **作答要求**：..." header first (for pure instruction pages without a question, only confirm the type).
     6. **Brief Logic**: Provide a one-sentence rationale ONLY if necessary.

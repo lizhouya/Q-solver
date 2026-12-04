@@ -64,7 +64,18 @@ func TestSpeedPromptPreservesChoiceMappingCheck(t *testing.T) {
 		"check key, option text, reasoning conclusion, and final summary consistency",
 		"Keep the visible answer concise",
 		"output the original option key together with its option text",
+		"options without printed letters, assign default keys A, B, C, D... strictly in top-to-bottom order",
 		"待核对",
+	)
+}
+
+func TestSystemBehaviorPromptUnlabelledChoiceOrderContract(t *testing.T) {
+	prompt := GetSystemBehaviorPrompt()
+	requirePromptFragments(t, prompt,
+		"未印出显式选项字母",
+		"默认严格按截图从上到下的顺序依次编号为 A、B、C、D…",
+		"分别对应第 1、2、3、4… 项",
+		"填写对应的大写字母",
 	)
 }
 

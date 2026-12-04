@@ -297,7 +297,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
+import { api } from '../services/api'
 import { useSolutionStore } from '../stores/solution'
 import { useQuestionBankStore } from '../stores/questionbank'
 import { useSettingsStore } from '../stores/settings'
@@ -376,6 +377,12 @@ const canEditActiveSessionMeta = computed(() => Boolean(
   activeSessionHeader.value.state !== 'discarded'
 ))
 
+function releaseInlineEditFocus() {
+  if (!ui.showSettings && !questionBank.visible && !questionBank.exportVisible && !questionBank.nextExamPending) {
+    api.removeFocus().catch(() => {})
+  }
+}
+
 function toggleSessionEdit() {
   if (editingSessionMeta.value) {
     cancelSessionEdit()
@@ -388,15 +395,27 @@ function toggleSessionEdit() {
   sessionMetaForm.issuer = header.issuer || ''
   sessionMetaForm.type = header.type && header.type !== '综合' ? header.type : ''
   editingSessionMeta.value = true
+  api.restoreFocus().catch(() => {})
 }
 
 function cancelSessionEdit() {
+  const wasEditing = editingSessionMeta.value
   editingSessionMeta.value = false
   sessionMetaForm.name = ''
   sessionMetaForm.company = ''
   sessionMetaForm.issuer = ''
   sessionMetaForm.type = ''
+  if (wasEditing) {
+    releaseInlineEditFocus()
+  }
 }
+
+onBeforeUnmount(() => {
+  if (editingSessionMeta.value) {
+    editingSessionMeta.value = false
+    releaseInlineEditFocus()
+  }
+})
 
 async function submitSessionEdit() {
   const header = activeSessionHeader.value

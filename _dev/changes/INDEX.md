@@ -67,7 +67,9 @@
 | `057` | segment-detail-modal（题库分段详情改为独立居中浏览窗口并支持截图点击放大） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-12-01 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `057-segment-detail-modal/` |
 | `058` | segment-meta-and-active-recovery（分段元信息编辑、主界面分段信息常驻与残留活跃段恢复） | 普通自动验证与用户实机确认通过 / race BLOCKED / 纳入 2026-12-01 授权整合双提交并推送 / 稳定版已晋升 / 未发布 | 2026-11-30 | `058-segment-meta-and-active-recovery/` |
 | `060` | history-card-and-inline-edit-focus（历史卡片防压缩截断与主界面行内编辑焦点恢复） | 自动验证与候选构建完成 / 实机 GUI 待验收 / 未提交 | 2026-12-04 | `060-history-card-and-inline-edit-focus/` |
-| `061` | unlabelled-choice-option-order（无字母标号选择题默认按从上到下顺位编号） | 自动验证与候选构建完成 / 真实模型待验收 / 未提交 | 2026-12-04 | `061-unlabelled-choice-option-order/` |
+| `061` | unlabelled-choice-option-order（无字母标号选择题默认按从上到下顺位编号） | 自动验证与候选构建完成 / 真实模型待验收 / 已本地提交（`e7cb78f` / `c77b6f2`） | 2026-12-04 | `061-unlabelled-choice-option-order/` |
+| `062` | organize-custom-instruction（题库模型整理临时单次补充要求输入框与后端安全注入） | 自动验证与候选构建完成 / 实机 GUI 待验收 / race BLOCKED / 未提交 | 2026-12-04 | `062-organize-custom-instruction/` |
+| `063` | markdown-outline-and-mobile-sticky-bar（导出 Markdown 4 级折叠大纲与英文原文保真、同步端固定顶栏与语义化常驻快捷键、062 架构收拢） | 自动验证与候选构建完成 / 实机 GUI 待验收 / race BLOCKED / 未提交 | 2026-12-04 | `063-markdown-outline-and-mobile-sticky-bar/` |
 
 > `030` 由用户在阶段二任务中显式指定；`029` 后续按最小未用编号分配给构建产物生命周期治理。
 

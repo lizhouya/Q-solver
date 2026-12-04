@@ -52,6 +52,8 @@ var solutionOutputEvents = map[string]bool{
 }
 
 type mobileShortcutHintDefinition struct {
+	id      string
+	primary bool
 	label   string
 	actions []string
 }
@@ -59,23 +61,23 @@ type mobileShortcutHintDefinition struct {
 // mobileShortcutHintDefinitions 固定手机端可见的动作标签和顺序。
 // actions 只用于本地查找配置，绝不写入 Snapshot；solve 是 macOS 对 screenshot 的兼容键。
 var mobileShortcutHintDefinitions = []mobileShortcutHintDefinition{
-	{label: "截图", actions: []string{"screenshot", "solve"}},
-	{label: "发送解题", actions: []string{"send"}},
-	{label: "快速解题", actions: []string{"send_fast"}},
-	{label: "中断解题", actions: []string{"cancel_solve"}},
-	{label: "删除截图", actions: []string{"delete"}},
-	{label: "隐身模式", actions: []string{"toggle"}},
-	{label: "隐藏/显示窗口", actions: []string{"toggle_window"}},
-	{label: "鼠标穿透", actions: []string{"clickthrough"}},
-	{label: "向上移动", actions: []string{"move_up"}},
-	{label: "向下移动", actions: []string{"move_down"}},
-	{label: "向左移动", actions: []string{"move_left"}},
-	{label: "向右移动", actions: []string{"move_right"}},
-	{label: "向上滚动", actions: []string{"scroll_up"}},
-	{label: "向下滚动", actions: []string{"scroll_down"}},
-	{label: "清空同步端", actions: []string{"clear_mobile_display"}},
-	{label: "开始下一套", actions: []string{"start_next_exam"}},
-	{label: "切换模型模式", actions: []string{"cycle_routing_mode"}},
+	{id: "screenshot", primary: true, label: "截图", actions: []string{"screenshot", "solve"}},
+	{id: "send", primary: true, label: "发送解题", actions: []string{"send"}},
+	{id: "send_fast", primary: true, label: "快速解题", actions: []string{"send_fast"}},
+	{id: "cancel_solve", primary: true, label: "中断解题", actions: []string{"cancel_solve"}},
+	{id: "delete", primary: true, label: "删除截图", actions: []string{"delete"}},
+	{id: "toggle", label: "隐身模式", actions: []string{"toggle"}},
+	{id: "toggle_window", label: "隐藏/显示窗口", actions: []string{"toggle_window"}},
+	{id: "clickthrough", label: "鼠标穿透", actions: []string{"clickthrough"}},
+	{id: "move_up", label: "向上移动", actions: []string{"move_up"}},
+	{id: "move_down", label: "向下移动", actions: []string{"move_down"}},
+	{id: "move_left", label: "向左移动", actions: []string{"move_left"}},
+	{id: "move_right", label: "向右移动", actions: []string{"move_right"}},
+	{id: "scroll_up", label: "向上滚动", actions: []string{"scroll_up"}},
+	{id: "scroll_down", label: "向下滚动", actions: []string{"scroll_down"}},
+	{id: "clear_mobile_display", label: "清空同步端", actions: []string{"clear_mobile_display"}},
+	{id: "start_next_exam", label: "开始下一套", actions: []string{"start_next_exam"}},
+	{id: "cycle_routing_mode", label: "切换模型模式", actions: []string{"cycle_routing_mode"}},
 }
 
 // mobileShortcutHints 从快捷键配置提取手机端展示数据。
@@ -89,6 +91,8 @@ func mobileShortcutHints(shortcuts map[string]shortcut.KeyBinding) []mobile.Shor
 				continue
 			}
 			hints = append(hints, mobile.ShortcutHint{
+				ID:      definition.id,
+				Primary: definition.primary,
 				Label:   definition.label,
 				KeyName: binding.KeyName,
 			})

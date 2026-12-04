@@ -36,6 +36,9 @@ type Payload struct {
 // ShortcutHint 是可安全发送到手机端的快捷键提示。
 // 只包含用户可见的动作标签和快捷键显示名，不包含 VK/ComboID 或其他配置。
 type ShortcutHint struct {
+	// ID 仅为稳定的展示动作标识（如 screenshot 或 send），不得携带 VK、ComboID、路径或 Token。
+	ID      string `json:"id,omitempty"`
+	Primary bool   `json:"primary,omitempty"`
 	Label   string `json:"label"`
 	KeyName string `json:"keyName"`
 }

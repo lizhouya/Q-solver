@@ -112,6 +112,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
 
   const exportVisible = ref(false)
   const exportDraft = reactive(emptyExportDraft())
+  const exportCustomInstruction = ref('')
   const exportLoading = ref(false)
   const exportSubmitting = ref(false)
   const exportDirectorySelecting = ref(false)
@@ -491,6 +492,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     exportVisible.value = true
     exportLoading.value = true
     exportError.value = ''
+    exportCustomInstruction.value = ''
     exportNameEdited.value = false
     Object.assign(exportTouched, { company: false, issuer: false, type: false, name: false })
     Object.assign(exportDraft, emptyExportDraft())
@@ -516,6 +518,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     exportLoading.value = false
     exportDirectorySelecting.value = false
     exportError.value = ''
+    exportCustomInstruction.value = ''
     exportNameEdited.value = false
     Object.assign(exportTouched, { company: false, issuer: false, type: false, name: false })
     Object.assign(exportDraft, emptyExportDraft())
@@ -572,23 +575,64 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     }
   }
 
-  async function prepareExport() {
+  const MAX_CUSTOM_INSTRUCTION_LEN = 1000
+  const exportCustomInstructionLength = computed(() => (
+    Array.from(String(exportCustomInstruction.value || '').trim()).length
+  ))
+  const exportCustomInstructionOverLimit = computed(() => (
+    exportCustomInstructionLength.value > MAX_CUSTOM_INSTRUCTION_LEN
+  ))
+
+  function readValidatedCustomInstruction() {
+    if (exportCustomInstructionOverLimit.value) {
+      exportError.value = `临时补充整理要求最多 ${MAX_CUSTOM_INSTRUCTION_LEN} 字。`
+      return null
+    }
+    return String(exportCustomInstruction.value || '').trim()
+  }
+
+  async function runOrganize({ retryFailedOnly = false, successToast = '', errorPrefix = '开始整理失败' } = {}) {
     if (exportSubmitting.value || exportLoading.value || status.value.organizing) return false
+    if (retryFailedOnly && exportDraft.failedOrganize <= 0) return false
+    const customInstruction = readValidatedCustomInstruction()
+    if (customInstruction === null) return false
     const version = exportRequestVersion
     exportSubmitting.value = true
     exportError.value = ''
     try {
-      await api.prepareQuestionBankSegment(exportDraft.sessionId)
+      if (customInstruction) {
+        await api.runQuestionBankOrganize({
+          sessionId: exportDraft.sessionId,
+          customInstruction,
+          retryFailedOnly,
+        })
+      } else if (retryFailedOnly) {
+        await api.retryFailedQuestionBankRecords(exportDraft.sessionId)
+      } else {
+        await api.prepareQuestionBankSegment(exportDraft.sessionId)
+      }
       if (version !== exportRequestVersion) return false
-      ui.showToast('已开始整理；完成后请核对模型建议再导出。', 'success', 3500)
+      exportCustomInstruction.value = ''
+      if (successToast) ui.showToast(successToast, 'success', 3500)
       await refresh()
+      if (!status.value.organizing && exportVisible.value && exportDraft.autoOrganize) {
+        await reloadExportDraft()
+      }
       return true
     } catch (cause) {
-      if (version === exportRequestVersion) exportError.value = `开始整理失败：${errorMessage(cause)}`
+      if (version === exportRequestVersion) exportError.value = `${errorPrefix}：${errorMessage(cause)}`
       return false
     } finally {
       if (version === exportRequestVersion) exportSubmitting.value = false
     }
+  }
+
+  async function prepareExport() {
+    return runOrganize({
+      retryFailedOnly: false,
+      successToast: '已开始整理；完成后请核对模型建议再导出。',
+      errorPrefix: '开始整理失败',
+    })
   }
 
   function effectiveOrganizeOutcome() {
@@ -599,30 +643,25 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     return outcome
   }
 
-  function useRawOnlyExport() {
+  function setExportAutoOrganize(enabled) {
     if (exportSubmitting.value || exportLoading.value || status.value.organizing) return false
-    exportDraft.autoOrganize = false
+    const next = Boolean(enabled)
+    exportDraft.autoOrganize = next
+    if (!next) exportCustomInstruction.value = ''
     exportError.value = ''
     return true
   }
 
+  function useRawOnlyExport() {
+    return setExportAutoOrganize(false)
+  }
+
   async function retryFailedExport() {
-    if (exportSubmitting.value || exportLoading.value || status.value.organizing || exportDraft.failedOrganize <= 0) return false
-    const version = exportRequestVersion
-    exportSubmitting.value = true
-    exportError.value = ''
-    try {
-      await api.retryFailedQuestionBankRecords(exportDraft.sessionId)
-      if (version !== exportRequestVersion) return false
-      ui.showToast('已开始只重试整理失败记录；成功项不会重复调用模型。', 'success', 3500)
-      await refresh()
-      return true
-    } catch (cause) {
-      if (version === exportRequestVersion) exportError.value = `重试整理失败：${errorMessage(cause)}`
-      return false
-    } finally {
-      if (version === exportRequestVersion) exportSubmitting.value = false
-    }
+    return runOrganize({
+      retryFailedOnly: true,
+      successToast: '已开始只重试整理失败记录；成功项不会重复调用模型。',
+      errorPrefix: '重试整理失败',
+    })
   }
 
   async function performExport(allowPartial = false) {
@@ -654,6 +693,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     try {
       await api.exportQuestionBankSegment(request)
       if (version !== exportRequestVersion) return false
+      exportCustomInstruction.value = ''
       exportVisible.value = false
       ui.showToast(request.autoOrganize ? '已确认元数据并开始本地导出；不会再次调用模型。' : '已开始导出原始记录。', 'success', 3500)
       await refresh()
@@ -919,6 +959,9 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     error,
     exportVisible,
     exportDraft,
+    exportCustomInstruction,
+    exportCustomInstructionLength,
+    exportCustomInstructionOverLimit,
     exportLoading,
     exportSubmitting,
     exportDirectorySelecting,
@@ -958,6 +1001,7 @@ export const useQuestionBankStore = defineStore('questionbank', () => {
     selectExportDirectory,
     prepareExport,
     retryFailedExport,
+    setExportAutoOrganize,
     useRawOnlyExport,
     exportPartialResults,
     submitExport,

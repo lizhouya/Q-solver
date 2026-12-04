@@ -571,3 +571,51 @@ const mobileTableHtml = context.renderMarkdown([
 ].join('\n'))
 assert.equal((mobileTableHtml.match(/<div class="md-table-wrap"><table>/g) || []).length, 1, '同步端表格应包裹横向滚动容器')
 console.log('Mobile bilingual adaptive layout regression tests passed')
+
+// Change 063：固定顶栏（含主题切换/连接状态/核心快捷键）+ 默认折叠态常驻解题核心快捷键，展开显示全部；基于 id/primary 语义驱动并向后兼容。
+assert.match(html, /\.top-dock\s*\{[^}]*position:\s*sticky[^}]*top:\s*0/s, '同步端顶部控制区必须固定在视口顶部')
+assert.match(html, /id="top-dock"[\s\S]*id="theme-toggle"[\s\S]*id="shortcut-card"/, '主题按钮与快捷键栏必须位于固定顶栏容器内')
+assert.match(html, /id="shortcut-primary-hints"/, '默认折叠摘要必须包含核心解题快捷键常驻区')
+
+const semanticHints = [
+  { id: 'screenshot', label: '截图', keyName: 'F8', primary: true },
+  { id: 'send', label: '发送解题', keyName: 'F9', primary: true },
+  { id: 'send_fast', label: '快速解题', keyName: 'F10', primary: true },
+  { id: 'cancel_solve', label: '中断解题', keyName: 'F11', primary: true },
+  { id: 'delete', label: '删除截图', keyName: 'Delete', primary: true },
+  { id: 'toggle', label: '隐身模式', keyName: 'Ctrl+H', primary: false },
+  { id: 'scroll_up', label: '向上滚动', keyName: 'Alt+PgUp', primary: false },
+]
+diagnosticSource.emit('snapshot', snapshot('sticky-session', 1, 1, 'ok', 0, '', {
+  hints: semanticHints,
+  screenshotCount: 1,
+  screenshotLimit: 3,
+}))
+assert.equal(elements.get('shortcut-details').open, false, '快捷键面板默认保持折叠')
+assert.equal(elements.get('shortcut-primary-hints').childElementCount, 5, '默认折叠态应常驻显示 5 个核心解题快捷键')
+assert.equal(elements.get('shortcut-hints').childElementCount, 7, '展开区域应包含全部 7 个快捷键')
+assert.equal(elements.get('shortcut-count').textContent, '7')
+assert.equal(elements.get('capture-hints').childElementCount, 5, '底部截图 Dock 应通过 id 匹配 5 个解题工作流快捷键')
+
+// 兼容旧快照（无 id/primary 字段）：仍回退识别核心解题快捷键
+diagnosticSource.emit('snapshot', snapshot('sticky-session', 1, 2, 'ok', 0, '', {
+  hints: [
+    { label: '截图', keyName: 'F8' },
+    { label: '发送解题', keyName: 'F9' },
+    { label: '隐身模式', keyName: 'Ctrl+H' },
+  ],
+}))
+assert.equal(elements.get('shortcut-primary-hints').childElementCount, 2, '旧快照无 primary 字段时仍应回退显示核心解题快捷键')
+assert.equal(elements.get('shortcut-hints').childElementCount, 3)
+
+// id 优先匹配验证（即使显示文案变化，按 id 仍可命中）
+diagnosticSource.emit('snapshot', snapshot('sticky-session', 1, 3, 'ok', 0, '', {
+  hints: [
+    { id: 'screenshot', label: '抓屏', keyName: 'F8', primary: true },
+    { id: 'send', label: '提交', keyName: 'F9', primary: true },
+  ],
+  screenshotCount: 1,
+  screenshotLimit: 3,
+}))
+assert.equal(elements.get('capture-hints').childElementCount, 2, '底部截图 Dock 应优先按语义 id 匹配')
+console.log('Mobile sticky top dock and primary shortcuts regression tests passed')

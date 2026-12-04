@@ -12,11 +12,27 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"Q-Solver/pkg/llm"
 )
 
 const organizePrompt = defaultSkillOrganizePrompt
+
+const MaxOrganizeCustomInstructionRunes = 1000
+
+type OrganizeOptions struct {
+	CustomInstruction string
+	RetryFailedOnly   bool
+}
+
+func ValidateOrganizeCustomInstruction(raw string) (string, error) {
+	instruction := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(instruction) > MaxOrganizeCustomInstructionRunes {
+		return "", fmt.Errorf("自定义整理要求最多 %d 字", MaxOrganizeCustomInstructionRunes)
+	}
+	return instruction, nil
+}
 
 func parseQuestions(content, id string, images int) ([]Question, error) {
 	questions, _, err := parseOrganizedResult(content, id, images)
@@ -142,7 +158,7 @@ func parseOrganizedResult(content, id string, images int) ([]Question, *SourceMe
 	return output.Questions, output.MetadataSuggestion, nil
 }
 
-func (s *Store) organizeMessages(base, sessionID string, record Record) ([]llm.Message, error) {
+func (s *Store) organizeMessages(base, sessionID string, record Record, customInstruction string) ([]llm.Message, error) {
 	if len(record.Answer) > 200000 {
 		return nil, newOrganizeFailureError(organizeCodeInputInvalid, "input", "原答案超过整理限制；原稿已保留", false)
 	}
@@ -171,8 +187,12 @@ func (s *Store) organizeMessages(base, sessionID string, record Record) ([]llm.M
 		}
 		parts = append(parts, llm.ImagePart(dataURL))
 	}
+	if customInstruction != "" {
+		encoded, _ := json.Marshal(customInstruction)
+		parts = append(parts, llm.TextPart("【本次补充整理要求】（须遵守系统 JSON 契约和原始资料依据）\n"+string(encoded)))
+	}
 	return []llm.Message{
-		llm.NewSystemMessage(defaultExportSkill().BuildOrganizePrompt()),
+		llm.NewSystemMessage(defaultExportSkill().BuildOrganizePromptWithCustomInstruction(customInstruction != "")),
 		llm.NewMultiPartMessage(llm.RoleUser, parts),
 	}, nil
 }
@@ -193,19 +213,19 @@ func (s *Store) Organize(ctx context.Context, provider llm.Provider, model strin
 }
 
 func (s *Store) OrganizeSession(ctx context.Context, id string, provider llm.Provider, model string, onProgress func(Progress)) error {
-	return s.organizeSession(ctx, id, provider, model, onProgress, func(record Record) bool {
-		return record.Status == Completed && len(record.Questions) == 0
-	})
+	return s.OrganizeSessionWithOptions(ctx, id, provider, model, OrganizeOptions{}, onProgress)
 }
 
 func (s *Store) RetryFailedSession(ctx context.Context, id string, provider llm.Provider, model string, onProgress func(Progress)) error {
-	return s.organizeSession(ctx, id, provider, model, onProgress, func(record Record) bool {
-		return record.Status == Completed && len(record.Questions) == 0 &&
-			(record.OrganizeFailure != nil || strings.TrimSpace(record.OrganizeError) != "")
-	})
+	return s.OrganizeSessionWithOptions(ctx, id, provider, model, OrganizeOptions{RetryFailedOnly: true}, onProgress)
 }
 
-func (s *Store) organizeSession(ctx context.Context, id string, provider llm.Provider, model string, onProgress func(Progress), selected func(Record) bool) error {
+func (s *Store) OrganizeSessionWithOptions(ctx context.Context, id string, provider llm.Provider, model string, opts OrganizeOptions, onProgress func(Progress)) error {
+	customInstruction, err := ValidateOrganizeCustomInstruction(opts.CustomInstruction)
+	if err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	if err := s.ensureWriteAllowedLocked(); err != nil {
 		s.mu.Unlock()
@@ -228,9 +248,13 @@ func (s *Store) organizeSession(ctx context.Context, id string, provider llm.Pro
 
 	targets := make([]Record, 0, len(snapshot.Records))
 	for _, record := range snapshot.Records {
-		if selected(record) {
-			targets = append(targets, record)
+		if record.Status != Completed || len(record.Questions) != 0 {
+			continue
 		}
+		if opts.RetryFailedOnly && record.OrganizeFailure == nil && strings.TrimSpace(record.OrganizeError) == "" {
+			continue
+		}
+		targets = append(targets, record)
 	}
 	progress := Progress{Total: len(targets)}
 	var progressMu sync.Mutex
@@ -282,7 +306,7 @@ func (s *Store) organizeSession(ctx context.Context, id string, provider llm.Pro
 					return
 				}
 				attemptedAt := time.Now().UTC()
-				messages, organizeErr := s.organizeMessages(base, snapshot.ID, record)
+				messages, organizeErr := s.organizeMessages(base, snapshot.ID, record, customInstruction)
 				providerCalled := false
 				responseBytes := 0
 				var questions []Question

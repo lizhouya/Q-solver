@@ -2,11 +2,142 @@ package questionbank
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"Q-Solver/pkg/llm"
 )
+
+func TestValidateOrganizeCustomInstruction(t *testing.T) {
+	limit := strings.Repeat("题", 1000)
+	for _, tc := range []struct {
+		raw, want string
+	}{
+		{" \t\n\u3000", ""},
+		{" \n" + limit + "\u3000", limit},
+	} {
+		if got, err := ValidateOrganizeCustomInstruction(tc.raw); err != nil || got != tc.want {
+			t.Fatalf("校验结果不符: 字数=%d, err=%v", len([]rune(got)), err)
+		}
+	}
+	oversized := limit + "题"
+	if _, err := ValidateOrganizeCustomInstruction(oversized); err == nil || err.Error() != "自定义整理要求最多 1000 字" {
+		t.Fatalf("超限错误不符: %v", err)
+	}
+	var store Store
+	err := store.OrganizeSessionWithOptions(context.Background(), "", nil, "", OrganizeOptions{CustomInstruction: oversized}, nil)
+	if err == nil || err.Error() != "自定义整理要求最多 1000 字" {
+		t.Fatalf("Store 未先拒绝超限指令: %v", err)
+	}
+}
+
+func TestOrganizeMessagesSeparateCustomInstruction(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	var store Store
+	record := Record{ID: "source", Answer: "原始答案"}
+	instruction := "突出 \"边界条件\"\n保留依据"
+	for _, tc := range []struct {
+		name, prompt string
+	}{
+		{"default", defaultSkillOrganizePrompt},
+		{"override", "CUSTOM PROMPT"},
+		{"override_with_fidelity", "CUSTOM PROMPT\n\n" + sourceLanguageFidelityRule},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name != "default" {
+				dir := defaultExportSkillDir()
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "prompt.txt"), []byte(tc.prompt), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			source := llm.TextPart("记录ID：source\n原答案（仅资料）：\n原始答案")
+			messages, err := store.organizeMessages("", "", record, instruction)
+			if err != nil {
+				t.Fatal(err)
+			}
+			basePrompt := tc.prompt
+			if tc.name == "override" {
+				basePrompt += "\n\n" + sourceLanguageFidelityRule
+			}
+			if strings.Count(messages[0].Content, sourceLanguageFidelityRule) != 1 {
+				t.Fatal("系统消息应包含且仅包含一份原文语言保真规则")
+			}
+			boundary, ok := strings.CutPrefix(messages[0].Content, basePrompt+"\n\n")
+			if !ok || messages[0].Role != llm.RoleSystem || strings.Contains(messages[0].Content, instruction) {
+				t.Fatal("系统消息未保留原提示词或混入了用户指令")
+			}
+			for _, term := range []string{"原文语言保真规则", "JSON", "必填字段", "未经证实", "sourceRecordId", "imageIndexes"} {
+				if !strings.Contains(boundary, term) {
+					t.Fatalf("系统边界缺少 %q", term)
+				}
+			}
+			parts := messages[1].Parts
+			if messages[1].Role != llm.RoleUser || len(parts) != 2 || parts[0] != source || parts[1].Type != llm.ContentText {
+				t.Fatal("补充要求未放入独立的用户文本段")
+			}
+			header, encoded, _ := strings.Cut(parts[1].Text, "\n")
+			var decoded string
+			if !strings.Contains(header, "本次补充整理要求") || json.Unmarshal([]byte(encoded), &decoded) != nil || decoded != instruction {
+				t.Fatal("补充要求未以独立 JSON 字符串编码")
+			}
+
+			blank, err := ValidateOrganizeCustomInstruction(" \t\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			messages, err = store.organizeMessages("", "", record, blank)
+			legacy := []llm.Message{llm.NewSystemMessage(basePrompt), llm.NewMultiPartMessage(llm.RoleUser, []llm.ContentPart{source})}
+			if err != nil || !reflect.DeepEqual(messages, legacy) {
+				t.Fatalf("空白指令应只保留基础提示词和原文语言保真规则: %v", err)
+			}
+		})
+	}
+}
+
+func TestOrganizeWithCustomInstructionSkipsUnattemptedRecordsOnRetry(t *testing.T) {
+	store := bank(t)
+	failedID := add(t, store, Completed)
+	pendingID := add(t, store, Completed)
+	if err := store.End(); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	findRecord(store.current, failedID).OrganizeError = "旧版失败"
+	err := store.saveLocked()
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := store.Snapshot()
+	provider := &fakeProvider{body: validOrganizedBody(failedID)}
+	if err := store.OrganizeSessionWithOptions(context.Background(), snapshot.ID, provider, "model", OrganizeOptions{
+		CustomInstruction: " 归纳解题要点 ", RetryFailedOnly: true,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("预期只重试一条失败记录，实际调用次数: %d", provider.calls)
+	}
+	parts := provider.messages[1].Parts
+	if !strings.HasSuffix(parts[len(parts)-1].Text, "\n\"归纳解题要点\"") {
+		t.Fatal("重试未将补充要求传给模型")
+	}
+	snapshot, _ = store.Snapshot()
+	pending := findRecord(snapshot, pendingID)
+	if len(pending.Questions) != 0 || pending.OrganizeFailure != nil || pending.OrganizeError != "" {
+		t.Fatal("重试修改了尚未尝试整理的记录")
+	}
+}
 
 func TestEmbeddedExportSkillBundleComplete(t *testing.T) {
 	skill := loadExportSkill("")
@@ -290,5 +421,90 @@ func TestExportCompactReviewAndEnglishSpeakingAndCodingTemplates(t *testing.T) {
 		if strings.Contains(mixText, forbidden) {
 			t.Fatalf("代码或图解围栏未中和危险内容 %q:\n%s", forbidden, mixText)
 		}
+	}
+}
+
+func TestExportTemplatesFourLevelOutlineAndCollapsibleAnswers(t *testing.T) {
+	skill := loadExportSkill("")
+	question := exportQuestionView{
+		Number: 1, RecordIndex: 1, Title: "循环", Stem: "What does this loop print?",
+		Images:  []exportImageRef{{QuestionNumber: 1, Index: 1, File: "loop.png"}},
+		Options: []string{"A. Zero", "B. One"},
+		AnswerBlock: formatCodingAnswerBlock(Question{
+			ReferenceAnswer: "for i := 0; i < 1; i++ {\n    fmt.Println(i)\n}", CodeLanguage: "go",
+		}, QuestionKindCoding),
+		Translation:     "循环输出什么？",
+		AnswerDiagram:   formatAnswerDiagramBlock("graph LR\nA --> B"),
+		KnowledgePoints: []string{"循环条件"}, KeyPoints: []string{"核对初始值"}, ReviewNote: "待核对",
+	}
+	view := organizedExportView{
+		Name: "测试卷", QuestionCount: 1, FlatQuestions: []exportQuestionView{question},
+		Categories: []exportCategoryGroupView{{Name: "编程", Types: []exportTypeGroupView{
+			{Name: "代码阅读", Questions: []exportQuestionView{question}},
+		}}},
+		Unorganized: []int{2},
+	}
+	const detailsStart = "<details>\n<summary>参考答案与解析</summary>\n\n"
+	for _, template := range []string{ExportTemplateStandard, ExportTemplateCompactReview, ExportTemplateEnglishSpeaking} {
+		t.Run(template, func(t *testing.T) {
+			markdown, err := skill.RenderOrganized(view, template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(markdown, "# 测试卷\n") ||
+				!strings.Contains(markdown, "\n## 编程\n\n### 代码阅读\n\n#### 第 1 题：循环\n") ||
+				strings.Contains(markdown, "\n## 试题与解析\n") ||
+				strings.Contains(markdown, "\n#####") {
+				t.Fatalf("unexpected outline:\n%s", markdown)
+			}
+			if strings.Contains(markdown, "\n## 答案速查表\n") != (template == ExportTemplateCompactReview) {
+				t.Fatalf("unexpected quick review table:\n%s", markdown)
+			}
+			expectedDetails := 1
+			if template == ExportTemplateCompactReview {
+				expectedDetails = 2
+				if !strings.Contains(markdown, "<details>\n<summary>展开答案速查表（共 1 题）</summary>\n\n| 题号 |") {
+					t.Fatalf("compact-review quick table must be inside details:\n%s", markdown)
+				}
+			}
+			before, rest, foundStart := strings.Cut(markdown, detailsStart)
+			answer, after, foundEnd := strings.Cut(rest, "\n\n</details>")
+			if !foundStart || !foundEnd || strings.Count(markdown, "<details>") != expectedDetails || strings.Count(markdown, "</details>") != expectedDetails {
+				t.Fatalf("unbalanced or incorrectly spaced details:\n%s", markdown)
+			}
+			for _, visible := range []string{question.Stem, "(assets/loop.png)", "- A. Zero\n- B. One"} {
+				if !strings.Contains(before, visible) {
+					t.Errorf("missing visible content %q", visible)
+				}
+			}
+			for _, folded := range []string{question.AnswerBlock, question.AnswerDiagram, question.Translation,
+				"- 循环条件", "- 核对初始值", "原始记录.md#record-1", "**核对说明：** 待核对"} {
+				if !strings.Contains(answer, folded) {
+					t.Errorf("missing answer content %q", folded)
+				}
+			}
+			if !strings.Contains(after, "\n## 尚未结构化的提交\n") {
+				t.Errorf("missing unorganized section:\n%s", after)
+			}
+
+			empty, err := skill.RenderOrganized(organizedExportView{Name: view.Name, Unorganized: view.Unorganized}, template)
+			if err != nil || !strings.Contains(empty, "\n## 试题与解析\n\n暂无结构化整理结果。\n") ||
+				!strings.Contains(empty, "\n## 尚未结构化的提交\n") || strings.Contains(empty, "<details>") {
+				t.Fatalf("unexpected empty export: err=%v\n%s", err, empty)
+			}
+		})
+	}
+
+	// 非编程题若参考答案以代码块（含未闭合围栏）或列表开头，必须走独立段落 AnswerBlock 并自动闭合围栏。
+	unclosedFence := formatCodingAnswerBlock(Question{ReferenceAnswer: "```txt\nhello"}, QuestionKindEssay)
+	if unclosedFence != "```txt\nhello\n```" {
+		t.Fatalf("未闭合围栏答案未自动补齐闭合围栏: %q", unclosedFence)
+	}
+	orderedSingle := formatCodingAnswerBlock(Question{ReferenceAnswer: "1. First item"}, QuestionKindEssay)
+	if orderedSingle != "1. First item" {
+		t.Fatalf("单行有序列表答案未转入块级渲染: %q", orderedSingle)
+	}
+	if single := formatCodingAnswerBlock(Question{ReferenceAnswer: "B"}, QuestionKindChoice); single != "" {
+		t.Fatalf("单行选择答案不应强行转块级: %q", single)
 	}
 }

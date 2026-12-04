@@ -87,6 +87,10 @@ function setup(overrides = {}) {
       calls.push(['retry-failed', id])
       status = baseStatus({ organizing: true, operation: 'organizing' })
     },
+    runQuestionBankOrganize: async request => {
+      calls.push(['run-organize', { ...request }])
+      status = baseStatus({ organizing: true, operation: 'organizing' })
+    },
     exportQuestionBankSegment: async request => { calls.push(['export', { ...request }]) },
     splitQuestionBankSegment: async () => { calls.push(['split']) },
     discardQuestionBankSegment: async confirmed => { calls.push(['discard', confirmed]) },
@@ -725,5 +729,135 @@ const emptyState = fs.readFileSync(new URL('./src/components/EmptyState.vue', im
 assert.ok(emptyState.includes('empty-segment-note'))
 assert.ok(emptyState.includes('下一次截图解题将直接写入本分段'))
 void updatedMetas
+
+// Change 062：调用模型整理支持临时单次补充要求（不持久化、受理后清空、失败保留、超长拦截、不进入导出 payload）。
+h = setup()
+await h.store.refresh()
+h.setDraft(baseDraft({
+  autoOrganize: true,
+  organizeOutcome: 'pending',
+  organizeReady: false,
+  pendingOrganize: 2,
+  failedOrganize: 0,
+}))
+await h.store.openExport()
+assert.equal(h.store.exportCustomInstruction, '')
+
+// 超长输入（>1000 Unicode 码点，含非 BMP 字符）被本地拦截且保留原输入；恰好 1000 个非 BMP 字符允许提交
+h.store.exportCustomInstruction = '  ' + '🚀'.repeat(1000) + '  '
+assert.equal(h.store.exportCustomInstructionLength, 1000)
+assert.equal(h.store.exportCustomInstructionOverLimit, false)
+h.store.exportCustomInstruction = '🚀'.repeat(1001)
+assert.equal(h.store.exportCustomInstructionLength, 1001)
+assert.equal(h.store.exportCustomInstructionOverLimit, true)
+assert.equal(await h.store.submitExport(), false)
+assert.ok(h.store.exportError.includes('1000'))
+assert.equal(Array.from(h.store.exportCustomInstruction).length, 1001)
+assert.deepEqual(h.calls, [])
+
+// 同一分段刷新导出草稿时保留尚未提交的临时整理要求
+h.store.exportCustomInstruction = '尚未提交的草稿要求'
+h.setStatus(baseStatus({ organizing: true, operation: 'organizing' }))
+await h.store.refresh()
+h.setStatus(baseStatus({ organizing: false }))
+await h.store.refresh()
+assert.equal(h.store.exportCustomInstruction, '尚未提交的草稿要求')
+
+// 恰好 1000 个非 BMP 字符正常提交，不受 UTF-16 码元截断
+h.store.exportCustomInstruction = '🚀'.repeat(1000)
+assert.equal(await h.store.submitExport(), true)
+assert.equal(h.calls.length, 1)
+assert.equal(h.calls[0][0], 'run-organize')
+assert.equal(Array.from(h.calls[0][1].customInstruction).length, 1000)
+assert.equal(h.store.exportCustomInstruction, '')
+
+// 后端启动失败时保留输入内容
+h = setup({
+  runQuestionBankOrganize: async () => {
+    throw new Error('模型未就绪')
+  },
+})
+await h.store.refresh()
+h.setDraft(baseDraft({ autoOrganize: true, organizeOutcome: 'pending', organizeReady: false, pendingOrganize: 2 }))
+await h.store.openExport()
+h.store.exportCustomInstruction = '编程题补充时空复杂度'
+assert.equal(await h.store.submitExport(), false)
+assert.ok(h.store.exportError.includes('模型未就绪'))
+assert.equal(h.store.exportCustomInstruction, '编程题补充时空复杂度')
+
+// 正常带临时要求触发首次整理：走 runQuestionBankOrganize，受理后清空
+h = setup()
+await h.store.refresh()
+h.setDraft(baseDraft({ autoOrganize: true, organizeOutcome: 'pending', organizeReady: false, pendingOrganize: 2 }))
+await h.store.openExport()
+h.store.exportCustomInstruction = '  英语题保留完整中文翻译  '
+assert.equal(await h.store.submitExport(), true)
+assert.deepEqual(h.calls, [['run-organize', {
+  sessionId: 'session-a',
+  customInstruction: '英语题保留完整中文翻译',
+  retryFailedOnly: false,
+}]])
+assert.equal(h.store.exportCustomInstruction, '')
+
+// 整理完成后本地导出不包含 customInstruction 字段
+h.setDraft(baseDraft({
+  autoOrganize: true,
+  organizeOutcome: 'complete',
+  organizeReady: true,
+  pendingOrganize: 0,
+  failedOrganize: 0,
+  structuredQuestions: 2,
+}))
+h.setStatus(baseStatus({ organizing: false }))
+await h.store.refresh()
+assert.equal(await h.store.submitExport(), true)
+assert.equal(h.calls.at(-1)[0], 'export')
+assert.equal('customInstruction' in h.calls.at(-1)[1], false)
+
+// 失败重试携带临时要求：retryFailedOnly=true，受理后清空；切换仅原稿和关闭弹窗均清空
+h = setup()
+await h.store.refresh()
+h.setDraft(baseDraft({
+  autoOrganize: true,
+  organizeOutcome: 'partial',
+  organizeReady: false,
+  pendingOrganize: 0,
+  failedOrganize: 1,
+  organizedRecords: 1,
+  structuredQuestions: 1,
+}))
+await h.store.openExport()
+h.store.exportCustomInstruction = '仅提炼核心考点'
+assert.equal(await h.store.retryFailedExport(), true)
+assert.deepEqual(h.calls, [['run-organize', {
+  sessionId: 'session-a',
+  customInstruction: '仅提炼核心考点',
+  retryFailedOnly: true,
+}]])
+assert.equal(h.store.exportCustomInstruction, '')
+
+h.setStatus(baseStatus({ organizing: false }))
+await h.store.refresh()
+h.store.exportCustomInstruction = '临时草稿'
+assert.equal(h.store.setExportAutoOrganize(false), true)
+assert.equal(h.store.exportDraft.autoOrganize, false)
+assert.equal(h.store.exportCustomInstruction, '')
+assert.equal(h.store.setExportAutoOrganize(true), true)
+assert.equal(h.store.exportCustomInstruction, '')
+h.store.exportCustomInstruction = '再次临时草稿'
+assert.equal(h.store.useRawOnlyExport(), true)
+assert.equal(h.store.exportCustomInstruction, '')
+h.store.exportCustomInstruction = '关闭前草稿'
+assert.equal(h.store.closeExport(), true)
+assert.equal(h.store.exportCustomInstruction, '')
+
+assert.ok(apiSource.includes("runQuestionBankOrganize: (request) => callApp('RunQuestionBankOrganize', request)"))
+assert.ok(modal.includes('canInputCustomInstruction'))
+assert.ok(modal.includes('bank.exportCustomInstruction'))
+assert.ok(modal.includes('bank.setExportAutoOrganize($event.target.checked)'))
+assert.ok(modal.includes('临时补充整理要求（可选，仅本次调用模型生效）'))
+assert.ok(modal.includes('bank.exportCustomInstructionOverLimit'))
+assert.ok(modal.includes('bank.exportCustomInstructionLength'))
+assert.equal(modal.includes('maxlength="1000"'), false)
 
 console.log('Question bank history regression tests passed')

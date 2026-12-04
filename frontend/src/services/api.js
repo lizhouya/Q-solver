@@ -64,6 +64,7 @@ export const api = {
   selectQuestionBankExportDirectory: (current) => callApp('SelectQuestionBankExportDirectory', current),
   prepareQuestionBankSegment: (id) => callApp('PrepareQuestionBankSegment', id),
   retryFailedQuestionBankRecords: (sessionID) => callApp('RetryFailedQuestionBankRecords', sessionID),
+  runQuestionBankOrganize: (request) => callApp('RunQuestionBankOrganize', request),
   exportQuestionBankSegment: (request) => callApp('ExportQuestionBankSegment', request),
   listRecentQuestionBankSessions: () => callApp('ListRecentQuestionBankSessions'),
   getQuestionBankSessionDetail: (id) => callApp('GetQuestionBankSessionDetail', id),

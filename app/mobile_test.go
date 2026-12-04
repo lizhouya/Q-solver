@@ -65,7 +65,7 @@ func TestDecideScrollRoute(t *testing.T) {
 	}
 }
 
-func TestMobileShortcutHintsOnlyExposeLabelsAndDisplayNames(t *testing.T) {
+func TestMobileShortcutHintsOnlyExposeDisplayMetadata(t *testing.T) {
 	bindings := map[string]shortcut.KeyBinding{
 		"screenshot":    {ComboID: "119", KeyName: "F8"},
 		"scroll_up":     {ComboID: "33+164", KeyName: "Alt+PgUp"},
@@ -79,7 +79,7 @@ func TestMobileShortcutHintsOnlyExposeLabelsAndDisplayNames(t *testing.T) {
 	if len(hints) != 6 {
 		t.Fatalf("应只返回已配置且有显示名的 6 条提示，实际 %+v", hints)
 	}
-	if hints[0] != (mobile.ShortcutHint{Label: "截图", KeyName: "F8"}) {
+	if hints[0] != (mobile.ShortcutHint{ID: "screenshot", Primary: true, Label: "截图", KeyName: "F8"}) {
 		t.Fatalf("首条提示不正确: %+v", hints[0])
 	}
 	assertMobileHint(t, hints, "隐身模式", "Ctrl+K")
@@ -108,11 +108,11 @@ func TestMobileShortcutHintsKeepSolveWorkflowOrderWithoutComboIDs(t *testing.T) 
 		"delete":       {ComboID: "123", KeyName: "Backspace"},
 	})
 	expected := []mobile.ShortcutHint{
-		{Label: "截图", KeyName: "Shift+F8"},
-		{Label: "发送解题", KeyName: "Ctrl+Enter"},
-		{Label: "快速解题", KeyName: "Alt+Q"},
-		{Label: "中断解题", KeyName: "Esc"},
-		{Label: "删除截图", KeyName: "Backspace"},
+		{ID: "screenshot", Primary: true, Label: "截图", KeyName: "Shift+F8"},
+		{ID: "send", Primary: true, Label: "发送解题", KeyName: "Ctrl+Enter"},
+		{ID: "send_fast", Primary: true, Label: "快速解题", KeyName: "Alt+Q"},
+		{ID: "cancel_solve", Primary: true, Label: "中断解题", KeyName: "Esc"},
+		{ID: "delete", Primary: true, Label: "删除截图", KeyName: "Backspace"},
 	}
 	if len(hints) != len(expected) {
 		t.Fatalf("解题工作流提示数量不正确: got=%+v want=%+v", hints, expected)

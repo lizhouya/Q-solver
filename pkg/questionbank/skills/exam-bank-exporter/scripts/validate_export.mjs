@@ -11,6 +11,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const ALLOWED_KINDS = new Set(['choice', 'visual', 'coding', 'english_speaking', 'fill_blank', 'essay'])
 const KIND_LABELS = {
@@ -32,11 +33,10 @@ const IMAGE_POLICY_LABELS = {
   none: '整理稿不附图片',
 }
 
-function modelMarkdown(value) {
+function modelMarkdown(value, insideFence = false) {
   return String(value ?? '')
     .replace(/\x00/g, '')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
+    .replace(insideFence ? /<(?=[a-z/!])/gi : /[<>]/g, ch => ch === '<' ? '&lt;' : '&gt;')
     .replace(/\]\(/g, ']\\(')
     .replace(/\b(?:(?:https?|ftp):\/\/|www\.)/gi, (match) => {
       const idx = match.indexOf(':')
@@ -52,7 +52,28 @@ function heading(value) {
 function tableCell(value, maxLen = 60) {
   const clean = heading(value).replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
   if (!clean) return '待核对'
-  return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean
+  const chars = Array.from(clean)
+  return chars.length > maxLen ? `${chars.slice(0, maxLen).join('')}…` : clean
+}
+
+function closeUnbalancedFences(value) {
+  let openChar = ''
+  let openLen = 0
+  for (const line of String(value).replace(/\r\n/g, '\n').split('\n')) {
+    const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (!match) continue
+    const marker = match[1]
+    const rest = match[2].trim()
+    if (!openChar) {
+      if (marker[0] === '`' && rest.includes('`')) continue
+      openChar = marker[0]
+      openLen = marker.length
+    } else if (marker[0] === openChar && marker.length >= openLen && rest === '') {
+      openChar = ''
+      openLen = 0
+    }
+  }
+  return openChar ? `${value}\n${openChar.repeat(openLen)}` : value
 }
 
 function adaptiveFence(body, lang = '') {
@@ -147,19 +168,20 @@ export function renderOrganizedMarkdown(payload, { template = 'auto', imagePolic
         number: num,
         recordIndex: rIdx + 1,
         title: heading(q.title),
+        tableTitle: tableCell(q.title, 36),
         stem: modelMarkdown(String(q.stem || '').trim()),
         category: heading(q.category || '未分类'),
         type: heading(q.type || '未分类题型'),
         kind,
         kindLabel: KIND_LABELS[kind] || '综合题',
         options: (Array.isArray(q.options) ? q.options : []).map(v => modelMarkdown(String(v).trim())).filter(Boolean),
-        referenceAnswer: modelMarkdown(String(q.referenceAnswer || '').trim() || '待核对'),
+        referenceAnswer: String(q.referenceAnswer || '').trim() || '待核对',
         translation: String(q.translation || '').trim() ? modelMarkdown(String(q.translation).trim()) : '',
         codeLanguage: String(q.codeLanguage || '').trim().replace(/[^a-zA-Z0-9_+#.-]/g, ''),
         answerDiagram: String(q.answerDiagram || '').trim(),
         knowledgePoints: (Array.isArray(q.knowledgePoints) ? q.knowledgePoints : []).map(v => modelMarkdown(String(v).trim())).filter(Boolean),
         keyPoints: (Array.isArray(q.keyPoints) ? q.keyPoints : []).map(v => modelMarkdown(String(v).trim())).filter(Boolean),
-        reviewNote: modelMarkdown(String(q.reviewNote || '').trim() || '模型提炼内容，待人工核对。'),
+        reviewNote: modelMarkdown(String(q.reviewNote || '').trim() || '待核对'),
         images: attached,
       }
       if (!item.knowledgePoints.length) item.knowledgePoints = ['待核对']
@@ -200,30 +222,34 @@ export function renderOrganizedMarkdown(payload, { template = 'auto', imagePolic
   lines.push(`- 整理模板：${TEMPLATE_LABELS[resolvedTemplate]}`)
   lines.push(`- 配图策略：${IMAGE_POLICY_LABELS[policy]}`)
   lines.push(`- 整理时间：${new Date().toISOString().slice(0, 19).replace('T', ' ')}\n`)
-  lines.push('> 题干、分类、参考答案与解析由模型辅助提炼，均需人工核对。完整截图和未经改写的原答案见 [原始记录](原始记录.md)。\n')
+  const speaking = resolvedTemplate === 'english-speaking'
+  const compact = resolvedTemplate === 'compact-review'
+  const answerDescription = speaking ? '参考回答与中文对照' : '参考答案与解析'
+  lines.push(`> 题干、分类、${answerDescription}由模型辅助提炼，均需人工核对。完整截图和未经改写的原答案见 [原始记录](原始记录.md)。\n`)
 
-  if (resolvedTemplate === 'compact-review' && flat.length > 0) {
+  if (compact && flat.length > 0) {
     lines.push('## 答案速查表\n')
+    lines.push(`<details>\n<summary>展开答案速查表（共 ${flat.length} 题）</summary>\n`)
     lines.push('| 题号 | 题型 | 标题 | 参考答案 | 配图 | 来源 |')
     lines.push('| --- | --- | --- | --- | --- | --- |')
     for (const q of flat) {
       const imgCell = q.images.length ? `${q.images.length} 张` : '—'
-      lines.push(`| 第 ${q.number} 题 | ${q.kindLabel} | ${tableCell(q.title, 36)} | ${tableCell(q.referenceAnswer, 40)} | ${imgCell} | [提交 ${q.recordIndex}](原始记录.md#record-${q.recordIndex}) |`)
+      lines.push(`| 第 ${q.number} 题 | ${q.kindLabel} | ${q.tableTitle} | ${tableCell(q.referenceAnswer, 40)} | ${imgCell} | [提交 ${q.recordIndex}](原始记录.md#record-${q.recordIndex}) |`)
     }
-    lines.push('')
+    lines.push('\n</details>\n')
   }
 
-  lines.push('## 试题与解析\n')
   if (!categories.length) {
-    lines.push('暂无结构化整理结果。\n')
+    lines.push('## 试题与解析\n')
+    lines.push(unorganized.length ? '暂无结构化整理结果。\n' : '暂无结构化整理结果。')
   }
   for (const cat of categories) {
-    lines.push(`### ${cat.name}\n`)
+    lines.push(`## ${cat.name}\n`)
     for (const t of cat.types) {
-      lines.push(`#### ${t.name}\n`)
+      lines.push(`### ${t.name}\n`)
       for (const q of t.questions) {
-        lines.push(`##### 第 ${q.number} 题：${q.title}\n`)
-        if (resolvedTemplate === 'english-speaking') lines.push('**Prompt / 题干：**\n')
+        lines.push(`#### 第 ${q.number} 题：${q.title}\n`)
+        if (speaking) lines.push('**Prompt / 题干：**\n')
         lines.push(`${q.stem}\n`)
         for (const img of q.images) {
           lines.push(`![第 ${img.questionNumber} 题配图 ${img.index}](assets/${img.file})\n`)
@@ -232,30 +258,35 @@ export function renderOrganizedMarkdown(payload, { template = 'auto', imagePolic
           for (const opt of q.options) lines.push(`- ${opt}`)
           lines.push('')
         }
-        lines.push('###### 参考答案与解析\n')
-        const ansLabel = resolvedTemplate === 'english-speaking' ? '参考回答（EN）' : '参考答案'
-        if (q.kind === 'coding' && q.referenceAnswer !== '待核对' && q.referenceAnswer.includes('\n')) {
+        lines.push('<details>\n<summary>参考答案与解析</summary>\n')
+        const ansLabel = speaking ? '参考回答（EN）' : '参考答案'
+        if (q.kind === 'coding' && q.referenceAnswer !== '待核对' && (q.referenceAnswer.includes('\n') || q.codeLanguage)) {
           lines.push(`**${ansLabel}：**\n`)
-          lines.push(`${adaptiveFence(q.referenceAnswer, q.codeLanguage)}\n`)
+          lines.push(`${adaptiveFence(modelMarkdown(q.referenceAnswer, true), q.codeLanguage)}\n`)
+        } else if (q.referenceAnswer !== '待核对' && (q.referenceAnswer.includes('\n') || /^(?:`{3,}|~{3,}|[-*+]\s|\d+[.)]\s)/.test(q.referenceAnswer.trim()))) {
+          lines.push(`**${ansLabel}：**\n`)
+          lines.push(`${closeUnbalancedFences(modelMarkdown(q.referenceAnswer))}\n`)
         } else {
-          lines.push(`**${ansLabel}：** ${q.referenceAnswer}\n`)
+          lines.push(`**${ansLabel}：** ${modelMarkdown(q.referenceAnswer)}\n`)
         }
         if (q.translation) {
-          lines.push(resolvedTemplate === 'english-speaking' ? `**中文对照：**\n\n${q.translation}\n` : `**中文对照 / 译文：**\n\n${q.translation}\n`)
+          const translationLabel = (speaking || compact) ? '中文对照' : '中文对照 / 译文'
+          lines.push(`**${translationLabel}：**\n\n${q.translation}\n`)
         }
         if (q.answerDiagram) {
           const isMermaid = /^(graph|flowchart|sequenceDiagram|stateDiagram|classDiagram|erDiagram)\b/i.test(q.answerDiagram)
-          lines.push(`**图解 / 示意图：**\n\n${adaptiveFence(modelMarkdown(q.answerDiagram), isMermaid ? 'mermaid' : '')}\n`)
+          const diagramLabel = speaking ? '结构示意' : '图解 / 示意图'
+          lines.push(`**${diagramLabel}：**\n\n${adaptiveFence(modelMarkdown(q.answerDiagram, true), isMermaid ? 'mermaid' : '')}\n`)
         }
-        lines.push(resolvedTemplate === 'english-speaking' ? '**高频表达 / 知识点：**\n' : '**知识点：**\n')
+        lines.push(speaking ? '**高频表达 / 知识点：**\n' : '**知识点：**\n')
         for (const kp of q.knowledgePoints) lines.push(`- ${kp}`)
         lines.push('')
-        lines.push(resolvedTemplate === 'english-speaking' ? '**答题思路 / 解析要点：**\n' : '**解析要点：**\n')
+        lines.push(speaking ? '**答题思路 / 解析要点：**\n' : '**解析要点：**\n')
         for (const kp of q.keyPoints) lines.push(`- ${kp}`)
         lines.push('')
         lines.push(`**来源：** [原始提交 ${q.recordIndex}](原始记录.md#record-${q.recordIndex})\n`)
         lines.push(`**核对说明：** ${q.reviewNote}\n`)
-        lines.push('---\n')
+        lines.push('</details>\n', '---\n')
       }
     }
   }
@@ -269,7 +300,7 @@ export function renderOrganizedMarkdown(payload, { template = 'auto', imagePolic
   return lines.join('\n')
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain) {
   const args = process.argv.slice(2)
   if (!args.length || args.includes('--help') || args.includes('-h')) {

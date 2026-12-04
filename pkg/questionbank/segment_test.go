@@ -387,7 +387,8 @@ func TestNamedPaperPlacesEachExplanationDirectlyAfterItsQuestion(t *testing.T) {
 	}
 	text := string(body)
 	for _, expected := range []string{
-		"## 试题与解析",
+		"## 计算机基础",
+		"### 操作系统",
 		"**参考答案：** B",
 		"- 进程管理",
 		"- 比较进程与线程",
@@ -399,21 +400,21 @@ func TestNamedPaperPlacesEachExplanationDirectlyAfterItsQuestion(t *testing.T) {
 			t.Fatalf("逐题整理稿缺少 %q:\n%s", expected, text)
 		}
 	}
-	firstQuestion := strings.Index(text, "##### 第 1 题：进程题")
-	firstExplanation := strings.Index(text, "###### 参考答案与解析")
-	secondQuestion := strings.Index(text, "##### 第 2 题：线程题")
+	firstQuestion := strings.Index(text, "#### 第 1 题：进程题")
+	firstExplanation := strings.Index(text, "<summary>参考答案与解析</summary>")
+	secondQuestion := strings.Index(text, "#### 第 2 题：线程题")
 	if firstQuestion < 0 || firstExplanation < 0 || secondQuestion < 0 {
-		t.Fatalf("逐题整理稿缺少题目或解析标题:\n%s", text)
+		t.Fatalf("逐题整理稿缺少题目或解析折叠区:\n%s", text)
 	}
-	secondExplanationRelative := strings.Index(text[secondQuestion:], "###### 参考答案与解析")
+	secondExplanationRelative := strings.Index(text[secondQuestion:], "<summary>参考答案与解析</summary>")
 	if firstExplanation < firstQuestion || secondQuestion < firstExplanation || secondExplanationRelative < 0 {
 		t.Fatalf("题目与解析没有按逐题顺序排列:\n%s", text)
 	}
-	if strings.Count(text, "###### 参考答案与解析") != 2 {
-		t.Fatalf("每道题应恰好有一个解析子节:\n%s", text)
+	if strings.Count(text, "<summary>参考答案与解析</summary>") != 2 {
+		t.Fatalf("每道题应恰好有一个解析折叠区:\n%s", text)
 	}
-	if strings.Contains(text, "\n## 参考答案与解析\n") {
-		t.Fatalf("不应再生成末尾集中答案章节:\n%s", text)
+	if strings.Contains(text, "###### 参考答案与解析") || strings.Contains(text, "\n## 参考答案与解析\n") {
+		t.Fatalf("不应再生成 H6 解析标题或末尾集中答案章节:\n%s", text)
 	}
 	secondBlock := text[secondQuestion:]
 	for _, expected := range []string{"**参考答案：** 待核对", "**知识点：**\n\n- 待核对", "**解析要点：**\n\n- 待核对"} {

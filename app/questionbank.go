@@ -956,14 +956,14 @@ func (a *App) sealQuestionBankTargetLocked(snapshot *questionbank.Session) (stri
 	return targetID, nil
 }
 
-func (a *App) startQuestionBankOrganizeLocked(targetID string, cfg config.Config, provider llm.Provider, retryFailedOnly bool) {
+func (a *App) startQuestionBankOrganizeLocked(targetID string, cfg config.Config, provider llm.Provider, opts questionbank.OrganizeOptions) {
 	b := a.questionBank
 	ctx, cancel := context.WithCancel(context.Background())
 	b.cancel = cancel
 	b.organizing = true
 	b.operation = "organizing"
 	b.progress = questionbank.Progress{}
-	if retryFailedOnly {
+	if opts.RetryFailedOnly {
 		b.message = "正在重试整理失败记录"
 	} else {
 		b.message = "正在整理分段并生成待核对建议"
@@ -971,14 +971,10 @@ func (a *App) startQuestionBankOrganizeLocked(targetID string, cfg config.Config
 	store := b.store
 	b.workers.Add(1)
 
-	go func() {
+	go func(opts questionbank.OrganizeOptions) {
 		defer b.workers.Done()
 		defer cancel()
-		run := store.OrganizeSession
-		if retryFailedOnly {
-			run = store.RetryFailedSession
-		}
-		organizeErr := run(ctx, targetID, provider, organizeModelForProvider(provider, cfg.Model), func(progress questionbank.Progress) {
+		organizeErr := store.OrganizeSessionWithOptions(ctx, targetID, provider, organizeModelForProvider(provider, cfg.Model), opts, func(progress questionbank.Progress) {
 			b.mu.Lock()
 			b.progress = progress
 			b.mu.Unlock()
@@ -1004,48 +1000,31 @@ func (a *App) startQuestionBankOrganizeLocked(targetID string, cfg config.Config
 		b.cancel = nil
 		b.mu.Unlock()
 		a.notifyQuestionBank()
-	}()
+	}(opts)
 }
 
 // PrepareQuestionBankSegment seals the selected active segment when needed and
 // runs the existing per-record organizer. It never creates an export directory.
 func (a *App) PrepareQuestionBankSegment(sessionID string) error {
-	b := a.questionBank
-	if b == nil {
-		return fmt.Errorf("题库服务不可用")
-	}
-	b.mu.Lock()
-	if err := a.bankAvailableLocked(); err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	snapshot, err := a.questionBankTargetLocked(sessionID)
-	if err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	cfg, err := a.questionBankExportConfigForLocked(true)
-	if err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	provider, err := llm.NewRoutedProvider(cfg, a.handleLLMRouteDecision)
-	if err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	targetID, err := a.sealQuestionBankTargetLocked(snapshot)
-	if err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	a.startQuestionBankOrganizeLocked(targetID, cfg, provider, false)
-	b.mu.Unlock()
-	a.notifyQuestionBank()
-	return nil
+	return a.RunQuestionBankOrganize(QuestionBankOrganizeRequest{SessionID: sessionID})
 }
 
 func (a *App) RetryFailedQuestionBankRecords(sessionID string) error {
+	return a.RunQuestionBankOrganize(QuestionBankOrganizeRequest{SessionID: sessionID, RetryFailedOnly: true})
+}
+
+type QuestionBankOrganizeRequest struct {
+	SessionID         string `json:"sessionId"`
+	CustomInstruction string `json:"customInstruction,omitempty"`
+	RetryFailedOnly   bool   `json:"retryFailedOnly,omitempty"`
+}
+
+func (a *App) RunQuestionBankOrganize(request QuestionBankOrganizeRequest) error {
+	customInstruction, err := questionbank.ValidateOrganizeCustomInstruction(request.CustomInstruction)
+	if err != nil {
+		return err
+	}
+
 	b := a.questionBank
 	if b == nil {
 		return fmt.Errorf("题库服务不可用")
@@ -1055,12 +1034,12 @@ func (a *App) RetryFailedQuestionBankRecords(sessionID string) error {
 		b.mu.Unlock()
 		return err
 	}
-	snapshot, err := a.questionBankTargetLocked(sessionID)
+	snapshot, err := a.questionBankTargetLocked(request.SessionID)
 	if err != nil {
 		b.mu.Unlock()
 		return err
 	}
-	if questionbank.SummarizeOrganizeState(snapshot).FailedRecords == 0 {
+	if request.RetryFailedOnly && questionbank.SummarizeOrganizeState(snapshot).FailedRecords == 0 {
 		b.mu.Unlock()
 		return fmt.Errorf("当前分段没有可重试的整理失败记录")
 	}
@@ -1079,7 +1058,10 @@ func (a *App) RetryFailedQuestionBankRecords(sessionID string) error {
 		b.mu.Unlock()
 		return err
 	}
-	a.startQuestionBankOrganizeLocked(targetID, cfg, provider, true)
+	a.startQuestionBankOrganizeLocked(targetID, cfg, provider, questionbank.OrganizeOptions{
+		CustomInstruction: customInstruction,
+		RetryFailedOnly:   request.RetryFailedOnly,
+	})
 	b.mu.Unlock()
 	a.notifyQuestionBank()
 	return nil

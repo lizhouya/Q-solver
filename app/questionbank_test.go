@@ -701,7 +701,28 @@ func TestRetryFailedQuestionBankRecordsPreconditions(t *testing.T) {
 	})
 }
 
-func TestRetryFailedQuestionBankRecordsRetriesOnlyFailureThroughWorker(t *testing.T) {
+func TestRunQuestionBankOrganizeRejectsOversizedInstructionBeforeSealing(t *testing.T) {
+	a, store, img := archiveApp(t)
+	emit, finish := a.captureQuestion(context.Background(), config.Config{}, []string{img}, a.EmitEvent)
+	emit("solution", "answer")
+	finish()
+	before, _ := store.Snapshot()
+	err := a.RunQuestionBankOrganize(QuestionBankOrganizeRequest{
+		SessionID: before.ID, CustomInstruction: strings.Repeat("题", 1001),
+	})
+	if err == nil || err.Error() != "自定义整理要求最多 1000 字" {
+		t.Fatalf("超限错误不符: %v", err)
+	}
+	after, err := store.SnapshotByID(before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State != questionbank.Active || a.GetQuestionBankStatus().Organizing {
+		t.Fatal("超限指令触发了封存或整理")
+	}
+}
+
+func TestRunQuestionBankOrganizeRetriesOnlyFailureWithCustomInstruction(t *testing.T) {
 	a, store, img := archiveApp(t)
 	for i := 0; i < 2; i++ {
 		emit, finish := a.captureQuestion(context.Background(), config.Config{}, []string{img}, a.EmitEvent)
@@ -718,11 +739,35 @@ func TestRetryFailedQuestionBankRecordsRetriesOnlyFailureThroughWorker(t *testin
 	}
 
 	var calls atomic.Int32
+	instruction := strings.Repeat("题", 1000)
+	encoded, err := json.Marshal(instruction)
+	if err != nil {
+		t.Fatal(err)
+	}
 	body := organizedQuestionBankBody(snapshot.Records[1].ID)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.URL.Path != "/v1/chat/completions" {
 			t.Errorf("意外请求路径: %s", r.URL.Path)
+		}
+		var request struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("无法读取模型请求: %v", err)
+		} else if len(request.Messages) != 2 || request.Messages[1].Role != "user" {
+			t.Error("模型请求缺少用户消息")
+		} else {
+			var parts []llm.ContentPart
+			if err := json.Unmarshal(request.Messages[1].Content, &parts); err != nil {
+				t.Errorf("无法读取用户消息的文本段: %v", err)
+			} else if len(parts) != 3 || !strings.Contains(parts[0].Text, snapshot.Records[1].ID) ||
+				!strings.HasSuffix(parts[2].Text, "\n"+string(encoded)) {
+				t.Error("模型请求未包含失败记录和独立的补充整理要求")
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -741,7 +786,22 @@ func TestRetryFailedQuestionBankRecordsRetriesOnlyFailureThroughWorker(t *testin
 	defer server.Close()
 	setQuestionBankTestConfig(t, a, server.URL+"/v1")
 
-	if err := a.RetryFailedQuestionBankRecords(snapshot.ID); err != nil {
+	preferences := QuestionBankPreferences{ArchiveDir: store.Root(), AutoOrganize: true}
+	if err := a.UpdateQuestionBankPreferences(preferences); err != nil {
+		t.Fatal(err)
+	}
+	preferencesPath, err := bankPreferencesPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforePreferences, err := os.ReadFile(preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.RunQuestionBankOrganize(QuestionBankOrganizeRequest{
+		SessionID: snapshot.ID, CustomInstruction: " \n" + instruction + " ", RetryFailedOnly: true,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	a.questionBank.workers.Wait()
@@ -762,6 +822,20 @@ func TestRetryFailedQuestionBankRecordsRetriesOnlyFailureThroughWorker(t *testin
 	status := a.GetQuestionBankStatus()
 	if status.Organizing || !strings.Contains(status.Message, "整理完成") {
 		t.Fatalf("失败重试完成状态错误: %+v", status)
+	}
+	manifest, err := os.ReadFile(filepath.Join(store.Root(), "_记录", snapshot.ID, "session.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(manifest, []byte(instruction)) || bytes.Contains(manifest, []byte("customInstruction")) {
+		t.Fatal("补充整理要求写入了 session.json")
+	}
+	afterPreferences, err := os.ReadFile(preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforePreferences, afterPreferences) {
+		t.Fatal("整理请求修改了题库偏好文件")
 	}
 }
 

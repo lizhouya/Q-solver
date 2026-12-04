@@ -116,9 +116,10 @@
               <section class="qb-mode-card" :class="{ enabled: bank.exportDraft.autoOrganize }" aria-live="polite">
                 <label class="qb-mode-toggle">
                   <input
-                    v-model="bank.exportDraft.autoOrganize"
+                    :checked="bank.exportDraft.autoOrganize"
                     type="checkbox"
                     :disabled="formLocked"
+                    @change="bank.setExportAutoOrganize($event.target.checked)"
                   />
                   <span class="qb-mode-copy">
                     <strong>调用模型整理（提取题目与答案生成 Markdown 题库）</strong>
@@ -158,6 +159,19 @@
                     </select>
                   </label>
                 </div>
+
+                <label v-if="canInputCustomInstruction" class="qb-field qb-field-compact qb-custom-instruction">
+                  <span class="qb-field-heading">
+                    <span>临时补充整理要求（可选，仅本次调用模型生效）</span>
+                    <small class="qb-char-count" :class="{ over: bank.exportCustomInstructionOverLimit }">{{ bank.exportCustomInstructionLength }} / 1000</small>
+                  </span>
+                  <textarea
+                    v-model="bank.exportCustomInstruction"
+                    rows="3"
+                    :disabled="formLocked"
+                    placeholder="例如：编程题在解题要点中补充时空复杂度；英语题保留完整中文翻译；按考点细分题型（留空按默认规则整理）"
+                  ></textarea>
+                </label>
 
                 <div v-if="bank.exportDraft.autoOrganize && hasOrganizeDetails" class="qb-mode-details">
                   <div v-if="bank.status.organizing && bank.status.operation === 'organizing'" class="qb-export-progress">
@@ -291,6 +305,10 @@ const hasOrganizeDetails = computed(() => Boolean(
   bank.exportDraft.metadataSuggestion ||
   bank.exportDraft.suggestionConflict ||
   ['partial', 'all_failed', 'no_eligible'].includes(organizeOutcome.value)
+))
+const canInputCustomInstruction = computed(() => Boolean(
+  bank.exportDraft.autoOrganize &&
+  (organizeOutcome.value === 'pending' || bank.exportDraft.failedOrganize > 0)
 ))
 const statusBadgeClass = computed(() => {
   if (organizeOutcome.value === 'complete') return 'ready'
@@ -437,7 +455,8 @@ watch(() => bank.exportDraft.suggestionConflict, (conflict) => {
 .qb-link-button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
 
 .qb-field input,
-.qb-field select {
+.qb-field select,
+.qb-field textarea {
   width: 100%;
   box-sizing: border-box;
   padding: .5rem .68rem;
@@ -448,7 +467,28 @@ watch(() => bank.exportDraft.suggestionConflict, (conflict) => {
   font-size: .84rem;
 }
 .qb-field input:focus,
-.qb-field select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.qb-field select:focus,
+.qb-field textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.qb-custom-instruction {
+  padding-top: .2rem;
+}
+.qb-custom-instruction textarea {
+  padding: .45rem .6rem;
+  font-size: .78rem;
+  line-height: 1.45;
+  font-family: inherit;
+  resize: vertical;
+  min-height: 4.4rem;
+  max-height: 11rem;
+}
+.qb-char-count {
+  font-variant-numeric: tabular-nums;
+}
+.qb-char-count.over {
+  color: var(--color-danger, #dc2626);
+  font-weight: 600;
+}
 
 .qb-skill-options {
   display: grid;

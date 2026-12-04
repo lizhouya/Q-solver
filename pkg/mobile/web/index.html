@@ -100,27 +100,43 @@
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       line-height: 1.6;
-      /* safe-area：底部留出 iPhone 横条距离 */
-      padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 28px);
+      /* safe-area：底部留出 iPhone 横条距离，顶部安全区由固定顶栏承载 */
+      padding: 0 16px calc(env(safe-area-inset-bottom) + 28px);
       max-width: 1280px;
       margin: 0 auto;
     }
 
-    /* ===== Header ===== */
+    /* ===== 固定顶栏（宽屏单行融合 Header + 核心快捷键，极致紧凑扩大解题区） ===== */
+    .top-dock {
+      position: -webkit-sticky;
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      margin: 0 -16px 6px;
+      padding: calc(env(safe-area-inset-top) + 5px) 16px 5px;
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    /* ===== Header（宽屏三段单行：左品牌与历史栏同宽对齐 | 中常驻大字号解题快捷键 | 右主题与状态） ===== */
     header {
-      display: flex; align-items: center; gap: 10px;
-      padding: 14px 2px 6px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 16px;
+      padding: 0; flex-wrap: nowrap; position: relative;
     }
     .logo {
-      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+      width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
       background: linear-gradient(135deg, #6366f1, #8b5cf6);
       display: flex; align-items: center; justify-content: center;
-      font-size: 17px; font-weight: 800; color: #fff;
+      font-size: 14px; font-weight: 800; color: #fff;
     }
-    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    h1 { font-size: 16px; margin: 0; font-weight: 700; white-space: nowrap; }
-    .subtitle { font-size: 11px; color: var(--muted); white-space: nowrap; }
-    .header-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 0 clamp(200px, 22vw, 240px); order: 1; }
+    .brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+    .brand-meta { display: flex; align-items: center; gap: 4px; min-width: 0; }
+    h1 { font-size: 14px; margin: 0; font-weight: 700; white-space: nowrap; }
+    .subtitle { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 128px; }
+    .header-right { margin-left: 0; display: flex; align-items: center; gap: 6px; flex-shrink: 0; order: 3; }
     .theme-btn {
       display: inline-flex; align-items: center; justify-content: center;
       height: 26px; padding: 0 9px; border-radius: 999px;
@@ -143,8 +159,9 @@
     .badge.thinking { color: var(--thinking); border-color: rgba(251, 191, 36, .4); }
     .badge.thinking .dot { background: var(--thinking); }
 
-    /* 连接状态行（连接层，独立于业务 badge）*/
-    .conn-line { font-size: 11px; color: var(--muted); padding: 2px 2px 8px; }
+    /* 连接状态行（内联于顶栏，不再独占一整行垂直空间）*/
+    .conn-line { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .conn-line::before { content: '· '; opacity: .55; }
     .conn-line.err { color: var(--error); }
 
     /* ===== 布局容器 ===== */
@@ -159,8 +176,8 @@
       border-radius: 12px;
       overflow: hidden;
       display: flex; flex-direction: column;
-      position: sticky; top: 10px;
-      max-height: calc(100vh - 20px);
+      position: sticky; top: calc(var(--top-dock-h, 112px) + 10px);
+      max-height: calc(100vh - var(--top-dock-h, 112px) - 20px);
     }
     .history-panel .history-head {
       padding: 10px 12px; font-size: 12px; font-weight: 700;
@@ -197,12 +214,12 @@
     #answer-panel { flex: 1; min-width: 0; }
     .card {
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 14px; padding: 18px; margin-bottom: 14px; overflow-wrap: break-word;
+      border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; overflow-wrap: break-word;
     }
     .card-title {
-      display: flex; align-items: center; gap: 8px;
-      font-size: 12px; font-weight: 700; color: var(--muted);
-      letter-spacing: .4px; text-transform: uppercase; margin-bottom: 12px;
+      display: flex; align-items: center; gap: 6px;
+      font-size: 11.5px; font-weight: 700; color: var(--muted);
+      letter-spacing: .4px; text-transform: uppercase; margin-bottom: 8px;
     }
     .card-title .ico { font-size: 13px; }
 
@@ -362,38 +379,75 @@
       .capture-hints { justify-content: center; }
     }
 
-    /* 快捷键提示：默认折叠，只展示服务端下发的动作标签和显示名 */
-    #shortcut-card { padding: 0; }
+    /* 快捷键提示：宽屏直接嵌入顶栏中段（单行利用上方空白），展开时浮层下拉不挤占解题区 */
+    #shortcut-card {
+      order: 2;
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 0;
+      margin: 0;
+      border-radius: 8px;
+      background: var(--card);
+    }
     #shortcut-details { border-radius: inherit; }
     .shortcut-summary {
-      display: flex; align-items: center; gap: 8px; min-height: 42px;
-      padding: 9px 14px; cursor: pointer; color: var(--muted);
-      font-size: 12px; font-weight: 700; letter-spacing: .3px;
-      list-style: none; user-select: none;
+      display: flex; align-items: center; gap: 7px; flex-wrap: nowrap;
+      min-height: 36px; padding: 4px 10px; cursor: pointer; color: var(--muted);
+      font-size: 12.5px; font-weight: 700; letter-spacing: .2px;
+      list-style: none; user-select: none; overflow: hidden;
     }
     .shortcut-summary::-webkit-details-marker { display: none; }
-    .shortcut-summary-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-    .shortcut-count-badge {
-      margin-left: auto; padding: 1px 7px; border: 1px solid var(--border);
-      border-radius: 999px; color: var(--muted); font-size: 10.5px; font-weight: 600;
+    .shortcut-summary-title { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; white-space: nowrap; font-size: 14px; }
+    .shortcut-summary-title .shortcut-title-text { display: none; }
+    .shortcut-primary-bar {
+      display: flex; align-items: center; gap: 7px; flex-wrap: nowrap;
+      flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none;
     }
-    .shortcut-toggle::before { content: '展开'; font-size: 10.5px; font-weight: 500; color: var(--accent-bright); }
+    .shortcut-primary-bar::-webkit-scrollbar { display: none; }
+    .shortcut-chip {
+      display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+      padding: 3px 9px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--bg-soft);
+      color: var(--text-strong); font-size: 13px; font-weight: 600; white-space: nowrap;
+    }
+    .shortcut-chip kbd {
+      padding: 1px 6px; border: 1px solid #475569; border-bottom-width: 2px;
+      border-radius: 5px; background: #0f172a; color: #f8fafc;
+      font: 700 12.5px/1.35 ui-monospace, Consolas, monospace;
+    }
+    .shortcut-summary-right {
+      margin-left: auto; display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; white-space: nowrap;
+    }
+    .shortcut-count-badge {
+      padding: 2px 8px; border: 1px solid var(--border);
+      border-radius: 999px; color: var(--muted); font-size: 11.5px; font-weight: 600;
+    }
+    .shortcut-toggle::before { content: '展开全部'; font-size: 12px; font-weight: 600; color: var(--accent-bright); }
     #shortcut-details[open] .shortcut-toggle::before { content: '收起'; }
-    .shortcut-content { padding: 0 14px 14px; border-top: 1px solid var(--border); }
-    .shortcut-content .copy-note { margin: 10px 0; }
+    .shortcut-content {
+      position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 95;
+      padding: 4px 12px 12px; border: 1px solid var(--border); border-radius: 12px;
+      background: var(--card); box-shadow: 0 14px 36px rgba(0, 0, 0, .38);
+      max-height: min(50vh, 380px); overflow-y: auto;
+    }
+    .shortcut-content .copy-note { margin: 8px 0; }
     .hints-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;
     }
     .hint-item {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px;
-      background: var(--bg-soft); color: var(--muted); font-size: 12px;
+      min-width: 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px;
+      background: var(--bg-soft); color: var(--muted); font-size: 13px;
+    }
+    .hint-item.is-primary {
+      border-color: rgba(99, 102, 241, .45);
+      color: var(--text-strong);
     }
     .hint-item span { min-width: 0; overflow-wrap: anywhere; }
     .hint-item kbd {
       flex-shrink: 0; max-width: 58%; overflow-wrap: anywhere;
-      padding: 2px 7px; border: 1px solid #475569; border-bottom-width: 2px; border-radius: 6px;
-      background: #0f172a; color: var(--text); font: 600 11px/1.45 ui-monospace, Consolas, monospace;
+      padding: 2px 8px; border: 1px solid #475569; border-bottom-width: 2px; border-radius: 6px;
+      background: #0f172a; color: #f8fafc; font: 600 12px/1.45 ui-monospace, Consolas, monospace;
     }
 
     .copy-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -409,10 +463,19 @@
     @media (max-width: 899px) {
       .history-panel { display: none; }
       .history-strip { display: block; }
-      header { flex-wrap: wrap; }
+      header { flex-wrap: wrap; gap: 6px 8px; }
+      .brand { flex: 0 1 auto; }
+      .subtitle { max-width: 44vw; }
+      .header-right { margin-left: auto; order: 2; }
+      #shortcut-card { order: 3; flex: 1 0 100%; }
+      .shortcut-content { position: static; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; box-shadow: none; }
     }
     @media (max-width: 599px) {
-      body { padding: env(safe-area-inset-top) 10px calc(env(safe-area-inset-bottom) + 24px); }
+      body { padding: 0 10px calc(env(safe-area-inset-bottom) + 24px); }
+      .top-dock { margin: 0 -10px 8px; padding: calc(env(safe-area-inset-top) + 6px) 10px 6px; }
+      .shortcut-summary-title .shortcut-title-text { display: none; }
+      .shortcut-primary-bar { gap: 4px; }
+      .shortcut-chip { padding: 2px 5px; font-size: 10.5px; }
       .card { padding: 14px 12px; border-radius: 12px; }
       .md { font-size: 14.5px; line-height: 1.66; }
       .md .bilingual-col { padding: 10px 11px; }
@@ -423,21 +486,41 @@
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <div class="logo">Q</div>
-      <div>
-        <h1>Q-Solver 手机同步端</h1>
-        <div class="subtitle" id="model-label">等待桌面连接…</div>
+  <div class="top-dock" id="top-dock">
+    <header>
+      <div class="brand">
+        <div class="logo">Q</div>
+        <div class="brand-text">
+          <h1>Q-Solver 同步端</h1>
+          <div class="brand-meta">
+            <span class="subtitle" id="model-label">等待桌面连接…</span>
+            <span class="conn-line" id="conn-line">正在连接…</span>
+          </div>
+        </div>
       </div>
-    </div>
-    <div class="header-right">
-      <button type="button" id="theme-toggle" class="theme-btn" title="切换浅色 / 深色显示">浅/深</button>
-      <span id="status-badge" class="badge"><span class="dot"></span>未连接</span>
-    </div>
-  </header>
-
-  <div class="conn-line" id="conn-line">正在连接…</div>
+      <div class="header-right">
+        <button type="button" id="theme-toggle" class="theme-btn" title="切换浅色 / 深色显示">浅/深</button>
+        <span id="status-badge" class="badge"><span class="dot"></span>未连接</span>
+      </div>
+      <!-- 实际快捷键提示（宽屏单行嵌入顶栏中段，默认常驻核心解题快捷键，展开浮层显示全部） -->
+      <div class="card" id="shortcut-card" hidden>
+        <details id="shortcut-details">
+          <summary class="shortcut-summary">
+            <span class="shortcut-summary-title"><span class="ico">⌨</span><span class="shortcut-title-text">答题端快捷键</span></span>
+            <div class="shortcut-primary-bar" id="shortcut-primary-hints"></div>
+            <span class="shortcut-summary-right">
+              <span class="shortcut-count-badge"><span id="shortcut-count">0</span> 项</span>
+              <span class="shortcut-toggle" aria-hidden="true"></span>
+            </span>
+          </summary>
+          <div class="shortcut-content">
+            <p class="copy-note">以下按键在答题电脑使用，不是浏览器快捷键。</p>
+            <div class="hints-grid" id="shortcut-hints"></div>
+          </div>
+        </details>
+      </div>
+    </header>
+  </div>
 
   <!-- 顶部 History strip（<900px 显示） -->
   <div class="history-strip" id="history-strip">
@@ -453,21 +536,6 @@
 
     <!-- 右侧 Answer 主区 -->
     <div id="answer-panel">
-      <!-- 实际快捷键提示（由 Snapshot.hints 提供，不含 VK/路径/Token） -->
-      <div class="card" id="shortcut-card" hidden>
-        <details id="shortcut-details">
-          <summary class="shortcut-summary">
-            <span class="shortcut-summary-title"><span class="ico">⌨</span> 答题端快捷键</span>
-            <span class="shortcut-count-badge"><span id="shortcut-count">0</span> 项</span>
-            <span class="shortcut-toggle" aria-hidden="true"></span>
-          </summary>
-          <div class="shortcut-content">
-            <p class="copy-note">以下按键在答题电脑使用，不是浏览器快捷键。</p>
-            <div class="hints-grid" id="shortcut-hints"></div>
-          </div>
-        </details>
-      </div>
-
       <!-- 等待中 -->
       <div class="card" id="waiting-card" style="display:none">
         <div class="waiting">
@@ -632,8 +700,10 @@
     var screenshotCount = document.getElementById('screenshot-count');
     var screenshotLimit = document.getElementById('screenshot-limit');
     var captureHints = document.getElementById('capture-hints');
+    var topDock = document.getElementById('top-dock');
     var shortcutCard = document.getElementById('shortcut-card');
     var shortcutDetails = document.getElementById('shortcut-details');
+    var shortcutPrimaryHints = document.getElementById('shortcut-primary-hints');
     var shortcutCount = document.getElementById('shortcut-count');
     var shortcutHints = document.getElementById('shortcut-hints');
     var histSide = document.getElementById('history-list-side');
@@ -930,10 +1000,12 @@
       lastHintsSignature = '';
 
       modelLabel.textContent = '等待桌面连接…';
+      shortcutPrimaryHints.textContent = '';
       shortcutHints.textContent = '';
       shortcutCount.textContent = '0';
       shortcutDetails.open = false;
       shortcutCard.hidden = true;
+      syncTopDockHeight();
       captureStatusCard.hidden = true;
       document.body.style.paddingBottom = '';
       screenshotCount.textContent = '0';
@@ -1033,17 +1105,36 @@
     // =====================================================================
     // 快捷键提示与一次性滚动控制
     // =====================================================================
+    var FALLBACK_PRIMARY_IDS = { screenshot: true, send: true, send_fast: true, cancel_solve: true, delete: true };
+    var FALLBACK_PRIMARY_LABELS = { '截图': true, '发送解题': true, '快速解题': true, '中断解题': true, '删除截图': true };
+    function isPrimaryHint(hint) {
+      if (!hint) return false;
+      if (typeof hint.primary === 'boolean') return hint.primary;
+      if (hint.id && FALLBACK_PRIMARY_IDS[hint.id]) return true;
+      return Boolean(hint.label && FALLBACK_PRIMARY_LABELS[hint.label]);
+    }
+    function syncTopDockHeight() {
+      if (!topDock || !document.documentElement || !document.documentElement.style || typeof document.documentElement.style.setProperty !== 'function') return;
+      var rect = typeof topDock.getBoundingClientRect === 'function' ? topDock.getBoundingClientRect() : null;
+      var height = Number(rect && rect.height);
+      if (Number.isFinite(height) && height > 0) {
+        document.documentElement.style.setProperty('--top-dock-h', Math.ceil(height) + 'px');
+      }
+    }
     function renderHints(hints) {
+      shortcutPrimaryHints.textContent = '';
       shortcutHints.textContent = '';
       if (!Array.isArray(hints) || hints.length === 0) {
         shortcutCount.textContent = '0';
         shortcutCard.hidden = true;
+        syncTopDockHeight();
         return;
       }
       hints.forEach(function (hint) {
         if (!hint || !hint.label || !hint.keyName) return;
+        var primary = isPrimaryHint(hint);
         var item = document.createElement('div');
-        item.className = 'hint-item';
+        item.className = primary ? 'hint-item is-primary' : 'hint-item';
         var label = document.createElement('span');
         label.textContent = String(hint.label);
         var key = document.createElement('kbd');
@@ -1051,9 +1142,22 @@
         item.appendChild(label);
         item.appendChild(key);
         shortcutHints.appendChild(item);
+
+        if (primary) {
+          var chip = document.createElement('span');
+          chip.className = 'shortcut-chip';
+          var chipKey = document.createElement('kbd');
+          chipKey.textContent = String(hint.keyName);
+          var chipLabel = document.createElement('span');
+          chipLabel.textContent = String(hint.label);
+          chip.appendChild(chipKey);
+          chip.appendChild(chipLabel);
+          shortcutPrimaryHints.appendChild(chip);
+        }
       });
       shortcutCount.textContent = String(shortcutHints.childElementCount);
       shortcutCard.hidden = shortcutHints.childElementCount === 0;
+      syncTopDockHeight();
     }
     function applyHintsIfChanged(hints) {
       var signature = JSON.stringify(Array.isArray(hints) ? hints : []);
@@ -1090,14 +1194,16 @@
 
       var hints = Array.isArray(snap && snap.hints) ? snap.hints : [];
       var workflow = [
-        { label: '截图', display: count >= limit ? '已满 ' + limit + ' 张' : '继续截图' },
-        { label: '发送解题', display: '发送' },
-        { label: '快速解题', display: '快速解题' },
-        { label: '中断解题', display: '中断' },
-        { label: '删除截图', display: '删除' },
+        { id: 'screenshot', label: '截图', display: count >= limit ? '已满 ' + limit + ' 张' : '继续截图' },
+        { id: 'send', label: '发送解题', display: '发送' },
+        { id: 'send_fast', label: '快速解题', display: '快速解题' },
+        { id: 'cancel_solve', label: '中断解题', display: '中断' },
+        { id: 'delete', label: '删除截图', display: '删除' },
       ];
       workflow.forEach(function (definition) {
-        var hint = hints.find(function (item) { return item && item.label === definition.label && item.keyName; });
+        var hint = hints.find(function (item) {
+          return item && item.keyName && (item.id ? item.id === definition.id : item.label === definition.label);
+        });
         if (!hint) return;
         var item = document.createElement('div');
         item.className = 'capture-hint';
@@ -1111,7 +1217,13 @@
       });
       syncCaptureDockSpacing();
     }
-    window.addEventListener('resize', syncCaptureDockSpacing);
+    window.addEventListener('resize', function () {
+      syncCaptureDockSpacing();
+      syncTopDockHeight();
+    });
+    if (shortcutDetails) {
+      shortcutDetails.addEventListener('toggle', syncTopDockHeight);
+    }
     function normalizedControlSeq(snap) {
       var seq = Number(snap && snap.controlSeq);
       return Number.isFinite(seq) && seq >= 0 ? seq : 0;

@@ -831,3 +831,26 @@ func TestStructuredSummarySnapshotIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestBridgeSetHintsPreservesSemanticChanges(t *testing.T) {
+	b := newTestBridge(t)
+	hint := ShortcutHint{ID: "screenshot", Primary: true, Label: "截图", KeyName: "F8"}
+	input := []ShortcutHint{hint}
+	b.SetHints(input)
+	input[0] = ShortcutHint{}
+	if got := b.GetState().Hints; len(got) != 1 || got[0] != hint {
+		t.Fatalf("unexpected shortcut hints: %+v", got)
+	}
+
+	hint.ID = "send"
+	b.SetHints([]ShortcutHint{hint})
+	if got := b.GetState().Hints[0]; got != hint {
+		t.Fatalf("ID-only update was lost: %+v", got)
+	}
+
+	hint.Primary = false
+	b.SetHints([]ShortcutHint{hint})
+	if got := b.GetState().Hints[0]; got != hint {
+		t.Fatalf("Primary-only update was lost: %+v", got)
+	}
+}

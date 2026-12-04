@@ -59,7 +59,8 @@ func TestMobileShortcutHintsIncludesCycleRoutingMode(t *testing.T) {
 	hints := mobileShortcutHints(map[string]shortcut.KeyBinding{
 		"cycle_routing_mode": {ComboID: "77+160+162", KeyName: "Ctrl+Shift+M"},
 	})
-	if len(hints) != 1 || hints[0].Label != "切换模型模式" || hints[0].KeyName != "Ctrl+Shift+M" {
+	if len(hints) != 1 || hints[0].Label != "切换模型模式" || hints[0].KeyName != "Ctrl+Shift+M" ||
+		hints[0].ID != "cycle_routing_mode" || hints[0].Primary {
 		t.Fatalf("unexpected mobile hint: %+v", hints)
 	}
 }

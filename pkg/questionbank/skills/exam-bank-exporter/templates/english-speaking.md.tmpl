@@ -10,42 +10,42 @@
 
 > 题干、分类、参考回答与中文对照由模型辅助提炼，均需人工核对。完整截图和未经改写的原答案见 [原始记录](原始记录.md)。
 
-## 试题与解析
-{{ if not .Categories }}
+{{ if not .Categories }}## 试题与解析
+
 暂无结构化整理结果。
-{{ else }}{{ range .Categories }}
-### {{ .Name }}
-{{ range .Types }}
-#### {{ .Name }}
-{{ range .Questions }}
-##### 第 {{ .Number }} 题：{{ .Title }}
+{{ if .Unorganized }}
+{{ end }}{{ else }}{{ range .Categories }}## {{ .Name }}
+
+{{ range .Types }}### {{ .Name }}
+
+{{ range .Questions }}#### 第 {{ .Number }} 题：{{ .Title }}
 
 **Prompt / 题干：**
 
 {{ .Stem }}
-{{ if .Images }}
+
 {{ range .Images }}![第 {{ .QuestionNumber }} 题配图 {{ .Index }}](assets/{{ .File }})
 
-{{ end }}{{ end }}{{ if .Options }}
-{{ range .Options }}- {{ . }}
-{{ end }}{{ end }}
-###### 参考答案与解析
-{{ if .AnswerBlock }}
-**参考回答（EN）：**
+{{ end }}{{ if .Options }}{{ range .Options }}- {{ . }}
+{{ end }}
+{{ end }}<details>
+<summary>参考答案与解析</summary>
+
+{{ if .AnswerBlock }}**参考回答（EN）：**
 
 {{ .AnswerBlock }}
-{{ else }}
-**参考回答（EN）：** {{ .ReferenceAnswer }}
-{{ end }}{{ if .Translation }}
-**中文对照：**
+
+{{ else }}**参考回答（EN）：** {{ .ReferenceAnswer }}
+
+{{ end }}{{ if .Translation }}**中文对照：**
 
 {{ .Translation }}
-{{ end }}{{ if .AnswerDiagram }}
-**结构示意：**
+
+{{ end }}{{ if .AnswerDiagram }}**结构示意：**
 
 {{ .AnswerDiagram }}
-{{ end }}
-**高频表达 / 知识点：**
+
+{{ end }}**高频表达 / 知识点：**
 
 {{ range .KnowledgePoints }}- {{ . }}
 {{ end }}
@@ -57,9 +57,11 @@
 
 **核对说明：** {{ .ReviewNote }}
 
+</details>
+
 ---
-{{ end }}{{ end }}{{ end }}{{ end }}{{ if .Unorganized }}
-## 尚未结构化的提交
+
+{{ end }}{{ end }}{{ end }}{{ end }}{{ if .Unorganized }}## 尚未结构化的提交
 
 {{ range .Unorganized }}- [提交 {{ . }}：截图与原答案](原始记录.md#record-{{ . }})
 {{ end }}{{ end }}

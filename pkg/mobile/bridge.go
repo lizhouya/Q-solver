@@ -58,14 +58,14 @@ func (b *Bridge) SetModel(model string) {
 }
 
 // SetHints 更新手机端可重放的快捷键提示。
-// 调用方只能传入动作标签和显示名；本方法复制切片，避免外部后续修改快照内容。
+// 调用方传入展示元数据；本方法复制切片，避免外部后续修改快照内容。
 func (b *Bridge) SetHints(hints []ShortcutHint) {
 	clean := make([]ShortcutHint, 0, len(hints))
 	for _, hint := range hints {
 		if hint.Label == "" || hint.KeyName == "" {
 			continue
 		}
-		clean = append(clean, ShortcutHint{Label: hint.Label, KeyName: hint.KeyName})
+		clean = append(clean, hint)
 	}
 
 	b.mu.Lock()

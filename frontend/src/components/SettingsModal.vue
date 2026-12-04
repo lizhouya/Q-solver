@@ -14,6 +14,7 @@
           <button type="button" class="tab" :class="{ active: ui.activeTab === 'screenshot' }" @click="ui.activeTab = 'screenshot'">截图</button>
           <button type="button" class="tab" :class="{ active: ui.activeTab === 'output' }" @click="ui.activeTab = 'output'">显示</button>
           <button type="button" class="tab" :class="{ active: ui.activeTab === 'questionbank' }" @click="ui.activeTab = 'questionbank'">题库</button>
+          <button type="button" class="tab" :class="{ active: ui.activeTab === 'rag' }" @click="ui.activeTab = 'rag'">知识库</button>
           <button type="button" class="tab" :class="{ active: ui.activeTab === 'resume' }" @click="ui.activeTab = 'resume'">简历</button>
         </div>
         <button class="close-btn" @click="settingsStore.closeSettings">
@@ -161,6 +162,10 @@
 
           <p v-if="questionBank.error" class="questionbank-error" role="alert">{{ questionBank.error }}</p>
           <p v-else-if="questionBank.preferencesDirty" class="hint-text" role="status">题库偏好尚未保存；点击下方“保存”后与其他设置一起提交。</p>
+        </div>
+
+        <div v-show="ui.activeTab === 'rag'" class="tab-pane">
+          <RagSettingsPanel />
         </div>
 
         <div v-if="ui.activeTab === 'resume'" class="tab-pane">
@@ -477,8 +482,10 @@ import { computed, ref, watch } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useSettingsStore } from '../stores/settings'
 import { useQuestionBankStore } from '../stores/questionbank'
+import { useRAGStore } from '../stores/rag'
 import { useMobileStore } from '../stores/mobile'
 import ResumeImport from './ResumeImport.vue'
+import RagSettingsPanel from './RagSettingsPanel.vue'
 import ProviderSelect from './ProviderSelect.vue'
 import ApiVendorPicker from './ApiVendorPicker.vue'
 import ConnectionProfileManager from './ConnectionProfileManager.vue'
@@ -492,6 +499,7 @@ import { findApiProvider } from '../utils/api-providers'
 const ui = useUIStore()
 const settingsStore = useSettingsStore()
 const questionBank = useQuestionBankStore()
+const rag = useRAGStore()
 const mobile = useMobileStore()
 const savingAll = ref(false)
 const modelDropdownOpen = ref(false)
@@ -612,12 +620,15 @@ watch(() => ui.showSettings, (visible) => {
   showManualModelInput.value = false
   catalogFilter.value = ''
   questionBank.beginPreferenceEdit()
+  rag.beginEdit()
+  rag.refresh()
   mobile.refresh()
 })
 
 watch(() => ui.activeTab, (tab) => {
   if (tab !== 'api') modelDropdownOpen.value = false
   if (ui.showSettings && tab === 'output') mobile.refresh()
+  if (ui.showSettings && tab === 'rag') rag.refresh()
 })
 
 function probeStatusText(result, label) {
@@ -639,9 +650,16 @@ async function saveAllSettings() {
     if (questionBank.preferencesDirty) {
       try { preferencesSaved = await questionBank.savePreferences() } catch (_) { preferencesSaved = false }
     }
+    let ragSaved = true
+    if (typeof rag !== 'undefined' && rag?.configDirty) {
+      try { ragSaved = await rag.saveConfig({ silent: true }) } catch (_) { ragSaved = false }
+    }
     const settingsSaved = await settingsStore.saveSettings({ close: false })
-    if (!preferencesSaved) {
-      ui.showToast(settingsSaved ? 'API 等常规设置已保存，但题库偏好保存失败，请检查题库页' : '常规设置与题库偏好均未保存，请分别检查', 'warning')
+    if (!preferencesSaved || !ragSaved) {
+      const failedParts = []
+      if (!preferencesSaved) failedParts.push('题库偏好')
+      if (!ragSaved) failedParts.push('知识库配置')
+      ui.showToast(settingsSaved ? `常规设置已保存，但${failedParts.join('、')}保存失败，请检查对应标签页` : `常规设置与${failedParts.join('、')}均未保存，请分别检查`, 'warning')
     } else if (settingsSaved) {
       settingsStore.closeSettings()
     }

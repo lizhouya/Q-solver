@@ -222,6 +222,35 @@
               :scope-key="roundScopeKey(round, idx)"
               @load="solution.loadRoundImage"
             />
+            <!-- RAG retrieval summary -->
+            <div v-if="roundRagHit(round)" class="rag-round-chip">
+              <button
+                type="button"
+                class="rag-round-chip-btn"
+                :class="{ degraded: roundRagHit(round).degraded }"
+                @click="rag.toggleRoundHitExpand(roundRagKey(round, idx))"
+              >
+                <span>{{ formatRagRoundLabel(roundRagHit(round)) }}</span>
+                <Icon
+                  v-if="roundRagHit(round).hits.length > 0"
+                  :name="rag.expandedHitKeys[roundRagKey(round, idx)] ? 'chevron-up' : 'chevron-down'"
+                  :size="12"
+                />
+              </button>
+              <div
+                v-if="rag.expandedHitKeys[roundRagKey(round, idx)] && roundRagHit(round).hits.length > 0"
+                class="rag-round-hit-list"
+              >
+                <div v-for="(h, hIdx) in roundRagHit(round).hits" :key="h.chunkId || hIdx" class="rag-round-hit-item">
+                  <div class="rag-round-hit-meta">
+                    <strong>{{ h.sourceTitle }}</strong>
+                    <span v-if="h.section">· {{ h.section }}</span>
+                    <span class="rag-round-hit-score">{{ Number(h.score || 0).toFixed(2) }}</span>
+                  </div>
+                  <p class="rag-round-hit-snippet">{{ h.snippet }}</p>
+                </div>
+              </div>
+            </div>
             <!-- Thinking chain -->
             <ThinkingBlock
               v-if="round.thinking"
@@ -301,6 +330,7 @@ import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { api } from '../services/api'
 import { useSolutionStore } from '../stores/solution'
 import { useQuestionBankStore } from '../stores/questionbank'
+import { useRAGStore } from '../stores/rag'
 import { useSettingsStore } from '../stores/settings'
 import { useUIStore } from '../stores/ui'
 import Icon from './Icon.vue'
@@ -317,7 +347,32 @@ import { extractActiveQuestionType } from '../utils/bilingual-markdown'
 
 const solution = useSolutionStore()
 const questionBank = useQuestionBankStore()
+const rag = useRAGStore()
 const settingsStore = useSettingsStore()
+
+function roundRagKey(round, idx) {
+  return `${activeSessionHeader.value?.sessionId || 'live'}::${round?.recordId || round?.localId || idx}`
+}
+
+function roundRagHit(round) {
+  const hit = rag.getRoundHit(round, activeSessionHeader.value?.sessionId || '')
+  if (!hit || (!hit.used && !hit.degraded)) return null
+  return hit
+}
+
+function formatRagRoundLabel(hit) {
+  if (!hit) return ''
+  const methodMap = { local_ocr: '本地OCR', vlm: 'VLM提词', none: '' }
+  const method = methodMap[hit.extractionMethod] || ''
+  if (hit.degraded && !hit.used) {
+    return `知识库已降级：${hit.degradeReason || '未命中，已常规作答'}`
+  }
+  const parts = [`知识库命中 ${hit.hitCount} 条`]
+  if (method) parts.push(method)
+  if (hit.elapsedMs > 0) parts.push(`${hit.elapsedMs}ms`)
+  if (hit.degraded && hit.degradeReason) parts.push(`降级:${hit.degradeReason}`)
+  return parts.join(' · ')
+}
 const ui = useUIStore()
 
 const editingSessionMeta = ref(false)
@@ -871,5 +926,59 @@ const hasAnyContent = computed(() => {
 @keyframes waveDot {
   0%,60%,100% { transform: translateY(0); }
   30% { transform: translateY(-4px); }
+}
+.rag-round-chip {
+  margin-bottom: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rag-round-chip-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--success-border);
+  background: var(--success-bg);
+  color: var(--color-success);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.rag-round-chip-btn.degraded {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--color-warning);
+}
+.rag-round-hit-list {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rag-round-hit-item {
+  font-size: 11px;
+}
+.rag-round-hit-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+}
+.rag-round-hit-score {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+.rag-round-hit-snippet {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  white-space: pre-wrap;
 }
 </style>

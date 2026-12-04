@@ -1,5 +1,5 @@
 <template>
-  <TopBar @openSettings="settingsStore.openSettings" />
+  <TopBar @openSettings="openSettingsTab" />
 
   <div v-if="updateBanner.visible" class="update-banner" role="status">
     <span class="update-banner-text">
@@ -52,7 +52,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive } from 'vue'
+import { onMounted, onBeforeUnmount, reactive } from 'vue'
 import TopBar from './components/TopBar.vue'
 import WelcomeView from './components/WelcomeView.vue'
 import SolveView from './components/SolveView.vue'
@@ -63,6 +63,7 @@ import QuestionBankExportModal from './components/QuestionBankExportModal.vue'
 import MobileActionConfirm from './components/MobileActionConfirm.vue'
 import NextExamConfirm from './components/NextExamConfirm.vue'
 import { useQuestionBankStore } from './stores/questionbank'
+import { useRAGStore } from './stores/rag'
 import ResizeHandle from './components/ResizeHandle.vue'
 import Icon from './components/Icon.vue'
 
@@ -70,7 +71,7 @@ import { useUIStore } from './stores/ui'
 import { useSettingsStore } from './stores/settings'
 import { useSolutionStore } from './stores/solution'
 import { useMobileStore } from './stores/mobile'
-import { on } from './services/events'
+import { on, off } from './services/events'
 import { api } from './services/api'
 import { initCodeBlockInteractions } from './utils/markdown-latex'
 
@@ -78,7 +79,15 @@ const ui = useUIStore()
 const settingsStore = useSettingsStore()
 const solution = useSolutionStore()
 const questionBank = useQuestionBankStore()
+const rag = useRAGStore()
 const mobile = useMobileStore()
+
+function openSettingsTab(tab) {
+  settingsStore.openSettings()
+  if (typeof tab === 'string' && tab) {
+    ui.activeTab = tab
+  }
+}
 
 const updateBanner = reactive({
   visible: false,
@@ -117,6 +126,16 @@ async function continueSolve() {
 onMounted(() => {
   initCodeBlockInteractions()
   questionBank.initialize()
+  rag.initialize()
+  on('rag-status-updated', (payload) => {
+    rag.applyStatus(payload, { syncDraft: !rag.configDirty })
+  })
+  on('rag-index-progress', (payload) => {
+    rag.applyProgress(payload)
+  })
+  on('rag-retrieval-result', (payload) => {
+    rag.applyRetrievalEvent(payload)
+  })
   on('question-bank-updated', async () => {
     await questionBank.refresh()
     if (questionBank.visible) await questionBank.loadSessions()
@@ -193,7 +212,10 @@ onMounted(() => {
 
   on('desktop-solve-event', (event) => {
     if (!solution.handleDesktopSolveEvent(event)) return
-    if (event.event === 'request-start') ui.showResumeWarning = false
+    if (event.event === 'request-start') {
+      ui.showResumeWarning = false
+      rag.clearRoundHit(event.sessionId, event.recordId)
+    }
     ui.mainVisible = true
     ui.hasStarted = true
     switch (event.event) {
@@ -359,6 +381,12 @@ onMounted(() => {
       event.preventDefault()
     }
   })
+})
+
+onBeforeUnmount(() => {
+  off('rag-status-updated')
+  off('rag-index-progress')
+  off('rag-retrieval-result')
 })
 </script>
 

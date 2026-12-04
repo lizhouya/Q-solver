@@ -26,6 +26,37 @@ type fakeProvider struct {
 	emitChunk bool
 }
 
+func TestRAGContextIsSentBeforeImagesAndNeverStored(t *testing.T) {
+	provider := &fakeProvider{reply: "answer"}
+	solver := NewSolver(provider)
+	const ragContext = "<KnowledgeBaseContext>reference</KnowledgeBaseContext>"
+	if !solver.Solve(context.Background(), Request{
+		Config: config.Config{KeepContext: true}, Screenshots: []string{"shot-one", "shot-two"}, RAGContext: ragContext,
+	}, Callbacks{}) {
+		t.Fatal("solve with RAG context failed")
+	}
+	first := provider.received[0]
+	sent := first[len(first)-1]
+	if len(sent.Parts) != 3 || sent.Parts[0] != llm.TextPart(ragContext) ||
+		sent.Parts[1] != llm.ImagePart("shot-one") || sent.Parts[2] != llm.ImagePart("shot-two") {
+		t.Fatalf("unexpected send-only parts: %#v", sent.Parts)
+	}
+	history := solver.SnapshotConversation()
+	if len(history.Turns) != 1 || !reflect.DeepEqual(history.Turns[0].User.Parts, sent.Parts[1:]) {
+		t.Fatalf("unexpected retained user message: %#v", history)
+	}
+	if !solveOnce(solver, true, []string{"next-shot"}) {
+		t.Fatal("follow-up solve failed")
+	}
+	for _, message := range provider.received[1] {
+		for _, part := range message.Parts {
+			if part == llm.TextPart(ragContext) {
+				t.Fatal("RAG context leaked into a later request")
+			}
+		}
+	}
+}
+
 func (f *fakeProvider) GenerateContentStream(ctx context.Context, messages []llm.Message, onChunk llm.StreamCallback) (llm.Message, error) {
 	cp := make([]llm.Message, len(messages))
 	copy(cp, messages)

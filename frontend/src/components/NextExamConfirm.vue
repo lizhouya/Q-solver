@@ -69,6 +69,61 @@
             </div>
           </div>
 
+          <div class="next-exam-rag">
+            <div class="next-exam-rag-head">
+              <label class="next-exam-rag-toggle">
+                <input
+                  v-model="localRagEnabled"
+                  type="checkbox"
+                  :disabled="questionBank.nextExamSubmitting || rag.mutating"
+                />
+                <strong>本场启用临时知识库（确认开始后生效）</strong>
+              </label>
+              <label v-if="rag.hasSources" class="next-exam-rag-toggle subtle">
+                <input
+                  v-model="clearPreviousRag"
+                  type="checkbox"
+                  :disabled="questionBank.nextExamSubmitting || rag.mutating"
+                />
+                <span>清空上一场临时知识库（{{ rag.sources.length }} 个路径）</span>
+              </label>
+              <span class="next-exam-rag-summary">{{ rag.summaryText }}</span>
+            </div>
+            <div class="next-exam-rag-actions">
+              <button
+                type="button"
+                class="btn-rag-inline"
+                :disabled="questionBank.nextExamSubmitting || pickingRag"
+                @click="pickExamFiles"
+              >{{ pickingRag ? '选择中…' : '添加文件（可多次）' }}</button>
+              <button
+                type="button"
+                class="btn-rag-inline"
+                :disabled="questionBank.nextExamSubmitting || pickingRag"
+                @click="pickExamDirectory"
+              >添加文件夹</button>
+              <button
+                v-if="pendingImportPaths.length > 0"
+                type="button"
+                class="btn-rag-inline danger"
+                :disabled="questionBank.nextExamSubmitting"
+                @click="pendingImportPaths = []"
+              >清空待导入</button>
+            </div>
+            <ul v-if="pendingImportPaths.length > 0" class="next-exam-rag-staged-list">
+              <li v-for="p in pendingImportPaths" :key="p" class="next-exam-rag-staged-item">
+                <span class="next-exam-rag-staged-name" :title="p">{{ displayPathName(p) }}</span>
+                <button
+                  type="button"
+                  class="next-exam-rag-remove"
+                  :disabled="questionBank.nextExamSubmitting"
+                  title="移除此待导入路径"
+                  @click="removePendingPath(p)"
+                >×</button>
+              </li>
+            </ul>
+          </div>
+
           <div class="next-exam-preserved">
             题库原始记录、归档截图、旧导出和同步端当前显示都会保留，不会被清除。
           </div>
@@ -100,13 +155,93 @@
 </template>
 
 <script setup>
+import { ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import { api } from '../services/api'
 import { useQuestionBankStore } from '../stores/questionbank'
+import { useRAGStore } from '../stores/rag'
 
 const questionBank = useQuestionBankStore()
+const rag = useRAGStore()
 const titleId = 'next-exam-confirm-title'
+const localRagEnabled = ref(false)
+const clearPreviousRag = ref(true)
+const pendingImportPaths = ref([])
+const pickingRag = ref(false)
+let cancelledInDialog = false
+
+watch(
+  () => questionBank.nextExamPending,
+  async (pending, wasPending) => {
+    if (pending) {
+      cancelledInDialog = false
+      localRagEnabled.value = rag.enabled
+      clearPreviousRag.value = rag.hasSources
+      pendingImportPaths.value = []
+      return
+    }
+    const stagedPaths = [...pendingImportPaths.value]
+    const shouldClear = clearPreviousRag.value === true
+    pendingImportPaths.value = []
+    if (wasPending && !cancelledInDialog && !questionBank.nextExamError) {
+      if (shouldClear && rag.hasSources) {
+        const cleared = await rag.clearSources({ silentSuccess: true })
+        if (!cleared) return
+      }
+      if (stagedPaths.length > 0) {
+        const added = await rag.addPaths(stagedPaths, { autoEnable: false })
+        if (!added) return
+      }
+      const effectiveEnabled = stagedPaths.length > 0
+        ? localRagEnabled.value
+        : (shouldClear ? false : localRagEnabled.value)
+      if (effectiveEnabled !== rag.enabled) {
+        await rag.setEnabled(effectiveEnabled)
+      }
+    }
+  },
+  { immediate: true },
+)
+
+function displayPathName(raw) {
+  const parts = String(raw || '').split(/[\\/]+/).filter(Boolean)
+  return parts.length > 1 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : (parts[0] || raw)
+}
+
+function removePendingPath(target) {
+  pendingImportPaths.value = pendingImportPaths.value.filter(item => item !== target)
+}
+
+async function pickExamFiles() {
+  if (pickingRag.value) return
+  pickingRag.value = true
+  try {
+    const paths = await api.selectRAGFiles()
+    if (!Array.isArray(paths) || paths.length === 0) return
+    pendingImportPaths.value = Array.from(new Set([...pendingImportPaths.value, ...paths]))
+    localRagEnabled.value = true
+  } catch (_) {} finally {
+    pickingRag.value = false
+  }
+}
+
+async function pickExamDirectory() {
+  if (pickingRag.value) return
+  pickingRag.value = true
+  try {
+    const dir = await api.selectRAGDirectory()
+    if (!dir) return
+    pendingImportPaths.value = Array.from(new Set([...pendingImportPaths.value, dir]))
+    localRagEnabled.value = true
+  } catch (_) {} finally {
+    pickingRag.value = false
+  }
+}
 
 function cancel() {
+  if (questionBank.nextExamSubmitting) return
+  cancelledInDialog = true
+  pendingImportPaths.value = []
   questionBank.cancelStartNextExam()
 }
 </script>
@@ -271,6 +406,131 @@ h2 {
   border: 1px solid var(--accent);
   background: var(--accent);
   color: var(--text-inverse, #fff);
+}
+
+.next-exam-rag {
+  margin-top: var(--sp-3);
+  padding: var(--sp-2-5, 10px) var(--sp-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.next-exam-rag-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.next-exam-rag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.next-exam-rag-toggle input {
+  accent-color: var(--accent);
+}
+
+.next-exam-rag-summary {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.next-exam-rag-pending {
+  font-size: 11px;
+  color: var(--accent);
+  line-height: 1.4;
+}
+
+.next-exam-rag-toggle.subtle {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.next-exam-rag-staged-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 92px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.next-exam-rag-staged-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.next-exam-rag-staged-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.next-exam-rag-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.next-exam-rag-remove:hover:not(:disabled) {
+  color: var(--color-error);
+}
+
+.next-exam-rag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-rag-inline {
+  padding: 4px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.btn-rag-inline:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-rag-inline.danger {
+  border-color: var(--error-border);
+  color: var(--color-error);
+}
+
+.btn-rag-inline:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .next-exam-actions button:disabled {

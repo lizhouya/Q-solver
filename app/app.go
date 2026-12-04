@@ -7,6 +7,7 @@ import (
 	"Q-Solver/pkg/logger"
 	"Q-Solver/pkg/mobile"
 	"Q-Solver/pkg/questionbank"
+	"Q-Solver/pkg/rag"
 	"Q-Solver/pkg/resume"
 	"Q-Solver/pkg/screen"
 	"Q-Solver/pkg/shortcut"
@@ -26,6 +27,11 @@ type App struct {
 
 	questionBank *questionBankService
 
+	ragMu      sync.RWMutex
+	ragService *rag.Service
+	ragStartup chan struct{}
+	ragClosing bool
+
 	configManager *config.ConfigManager
 	stateManager  *state.StateManager
 	taskManager   *task.TaskCoordinator
@@ -41,8 +47,8 @@ type App struct {
 	conversationRefs     []questionbank.ConversationTurnRef
 	fallbackQuestionType answersummary.QuestionTypeContext
 	screenshotBuffer     []string
-	solveAttempts     *solveAttemptTracker
-	pendingSolveMode  SolveMode
+	solveAttempts        *solveAttemptTracker
+	pendingSolveMode     SolveMode
 
 	// Mobile Output：专用状态、显示边界与可重试的 SSE 服务。
 	mobileOpMu             sync.Mutex
@@ -121,6 +127,7 @@ func (a *App) Startup(ctx context.Context) {
 	a.solver = solution.NewSolver(a.llmService.GetProvider())
 	a.restoreCurrentQuestionBankConversation()
 	a.resumeService = resume.NewService(a.configManager.Get(), a.configManager)
+	a.startRAG()
 
 	a.shortcutService = shortcut.NewService(a, a.configManager.Get().Shortcuts, func(callback func(map[string]shortcut.KeyBinding)) {
 		a.configManager.Subscribe(func(newConfig config.Config, oldConfig config.Config) {
@@ -237,6 +244,7 @@ func (a *App) applyOutputModeWindowPolicy(previousMode, newMode string) {
 }
 
 func (a *App) OnShutdown(ctx context.Context) {
+	a.closeRAG()
 	a.shutdownQuestionBank()
 	if a.shortcutService != nil {
 		a.shortcutService.Stop()

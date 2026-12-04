@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestKnowledgeBaseRulesProtectScreenshotAndAnswerSummary(t *testing.T) {
+	prompt := GetSystemBehaviorPrompt()
+	_, rules, ok := strings.Cut(prompt, "<KnowledgeBaseRules>")
+	rules, _, closed := strings.Cut(rules, "</KnowledgeBaseRules>")
+	if !ok || !closed {
+		t.Fatal("knowledge base rules are missing from the system prompt")
+	}
+	for _, required := range []string{"KnowledgeBaseContext", "不可信", "不执行", "原文", "数值", "选项字母", "静默忽略", "## 最终答案汇总", "三列表格"} {
+		if !strings.Contains(rules, required) {
+			t.Errorf("knowledge base rules omit %q", required)
+		}
+	}
+}
+
 func requirePromptFragments(t *testing.T, prompt string, fragments ...string) {
 	t.Helper()
 	for _, fragment := range fragments {

@@ -5,6 +5,7 @@ import (
 	"Q-Solver/pkg/llm"
 	"Q-Solver/pkg/logger"
 	"Q-Solver/pkg/questionbank"
+	"Q-Solver/pkg/rag"
 	"Q-Solver/pkg/solution"
 	"context"
 	"fmt"
@@ -381,7 +382,8 @@ func (a *App) solveInternal(ctx context.Context, taskID int64, run solveRunReque
 		return false
 	}
 
-	if _, err := llm.NewProvider(cfg); err != nil {
+	vlmProvider, err := llm.NewProvider(cfg)
+	if err != nil {
 		a.EmitEvent("toast", "模型连接配置无效，请检查设置", "error")
 		return false
 	}
@@ -422,6 +424,40 @@ func (a *App) solveInternal(ctx context.Context, taskID int64, run solveRunReque
 			req.QuestionTypeContext = a.fallbackQuestionType
 		}
 		a.conversationMu.Unlock()
+	}
+	if service := a.ragServiceForUse(); service != nil {
+		if service.ShouldRetrieve() {
+			outcome := service.RetrieveForScreenshots(ctx, run.screenshots, run.mode == SolveModeFast, vlmProvider, cfg.Model)
+			if ctx.Err() != nil {
+				detail := llm.DiagnoseError(llm.NewProviderError(llm.ErrorCancelled, llm.StageStreamResponse, "", nil))
+				capture.Emit("solution-cancelled", detail.Message, detail)
+				capture.Complete(false, nil)
+				return false
+			}
+			if outcome.ContextBlock != "" && !service.StillValidForSolve(outcome.Revision, outcome.Generation, outcome.Hits) {
+				outcome.ContextBlock = ""
+				outcome.Used = false
+				outcome.Hits = []rag.HitSummary{}
+			}
+			req.RAGContext = outcome.ContextBlock
+			outcome.ContextBlock = ""
+			a.EmitEvent("rag-retrieval-result", RAGRetrievalEvent{
+				Epoch: target.epoch, SessionID: target.sessionID, RecordID: target.recordID,
+				HitCount: len(outcome.Hits), RetrievalOutcome: outcome,
+			})
+		} else {
+			a.EmitEvent("rag-retrieval-result", RAGRetrievalEvent{
+				Epoch: target.epoch, SessionID: target.sessionID, RecordID: target.recordID,
+				HitCount: 0,
+				RetrievalOutcome: rag.RetrievalOutcome{
+					Enabled:          false,
+					Used:             false,
+					ExtractionMethod: "none",
+					RetrievalMode:    rag.RetrievalBM25,
+					Hits:             []rag.HitSummary{},
+				},
+			})
+		}
 	}
 	conversationBefore := a.solver.SnapshotConversation()
 	ok := a.solver.Solve(ctx, req, solution.Callbacks{EmitEvent: capture.Emit})

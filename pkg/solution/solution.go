@@ -24,6 +24,7 @@ type Callbacks struct {
 type Request struct {
 	Config              config.Config
 	Screenshots         []string
+	RAGContext          string
 	NumberingContext    answersummary.NumberingContext
 	QuestionTypeContext answersummary.QuestionTypeContext
 }
@@ -169,7 +170,15 @@ func (s *Solver) Solve(ctx context.Context, req Request, cb Callbacks) bool {
 	messagesToSend := make([]llm.Message, 0, len(history)+2)
 	messagesToSend = append(messagesToSend, llm.NewSystemMessage(systemPrompt))
 	messagesToSend = append(messagesToSend, trimHistoryForSend(history)...)
-	messagesToSend = append(messagesToSend, cloneMessage(currentUserMsg))
+	sendUserMsg := cloneMessage(currentUserMsg)
+	if req.RAGContext != "" {
+		imageStart := len(sendUserMsg.Parts) - len(req.Screenshots)
+		parts := make([]llm.ContentPart, 0, len(sendUserMsg.Parts)+1)
+		parts = append(parts, sendUserMsg.Parts[:imageStart]...)
+		parts = append(parts, llm.TextPart(req.RAGContext))
+		sendUserMsg.Parts = append(parts, sendUserMsg.Parts[imageStart:]...)
+	}
+	messagesToSend = append(messagesToSend, sendUserMsg)
 
 	if cb.EmitEvent != nil {
 		cb.EmitEvent("solution-stream-start")

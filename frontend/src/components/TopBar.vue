@@ -16,6 +16,16 @@
         >
           <span>{{ settingsStore.routingStrategyLabel }}</span>
         </button>
+        <button
+          type="button"
+          class="rag-mode-pill"
+          :class="rag.pillStateClass"
+          :title="ragPillTitle"
+          :disabled="rag.working"
+          @click="handleRagPillClick"
+        >
+          <span>{{ rag.pillLabel }}</span>
+        </button>
       </div>
 
       <div class="bar-right" style="--wails-draggable: no-drag">
@@ -97,6 +107,20 @@
             <span class="sp-value ok">{{ settingsStore.routingStrategyLabel }}（{{ settingsStore.cycleRoutingShortcut }}）</span>
           </div>
           <div class="sp-row">
+            <span class="sp-label">知识库</span>
+            <span class="sp-rag-cell">
+              <span class="sp-value" :class="rag.enabled && rag.chunkCount > 0 ? 'ok' : 'warn'">{{ rag.pillLabel }}</span>
+              <button
+                v-if="rag.hasSources"
+                type="button"
+                class="sp-rag-clear"
+                :disabled="rag.mutating"
+                title="清空本次临时知识库"
+                @click="rag.clearSources()"
+              >清空</button>
+            </span>
+          </div>
+          <div class="sp-row">
             <span class="sp-label">隐身模式</span>
             <span class="sp-value" :class="ui.isStealthMode ? 'ok' : 'err'">{{ ui.isStealthMode ? '已开启' : '已关闭' }}</span>
           </div>
@@ -129,17 +153,34 @@ import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useSettingsStore } from '../stores/settings'
 import { useQuestionBankStore } from '../stores/questionbank'
+import { useRAGStore } from '../stores/rag'
 import { useMobileStore } from '../stores/mobile'
 import { api } from '../services/api'
 import Icon from './Icon.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
-defineEmits(['openSettings'])
+const emit = defineEmits(['openSettings'])
 
 const ui = useUIStore()
 const settingsStore = useSettingsStore()
 const questionBank = useQuestionBankStore()
+const rag = useRAGStore()
 const mobile = useMobileStore()
+
+const ragPillTitle = computed(() => {
+  if (!rag.hasSources) return '尚未导入 RAG 知识库，点击打开设置导入文件或文件夹'
+  return rag.enabled
+    ? `${rag.summaryText}（点击临时关闭知识库）`
+    : `${rag.summaryText}（点击启用知识库）`
+})
+
+function handleRagPillClick() {
+  if (!rag.hasSources) {
+    emit('openSettings', 'rag')
+    return
+  }
+  rag.toggleEnabled()
+}
 
 const statusClass = computed(() => {
   const text = settingsStore.statusText || ''
@@ -304,6 +345,39 @@ function showSettingsTooltip() {
   border-color: var(--success-border);
   background: var(--success-bg);
   color: var(--color-success);
+}
+.rag-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--duration-fast) ease;
+  white-space: nowrap;
+}
+.rag-mode-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.rag-mode-pill.rag-on {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--color-success);
+}
+.rag-mode-pill.rag-indexing {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--color-warning);
+}
+.rag-mode-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 .top-bar-wrapper {
   align-self: center;
@@ -513,6 +587,18 @@ function showSettingsTooltip() {
 .sp-value.warn { color: var(--color-warning); }
 .sp-value.err { color: var(--color-error); }
 .sp-value.model { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.sp-rag-cell { display: inline-flex; align-items: center; gap: 6px; }
+.sp-rag-clear {
+  padding: 1px 6px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-error);
+  font-size: 10px;
+  cursor: pointer;
+}
+.sp-rag-clear:hover:not(:disabled) { background: var(--error-bg, rgba(239, 68, 68, 0.1)); }
+.sp-rag-clear:disabled { opacity: 0.5; cursor: not-allowed; }
 .panel-fade-enter-active { transition: all 0.2s var(--ease-out); }
 .panel-fade-leave-active { transition: all 0.15s ease-in; pointer-events: none; }
 .panel-fade-enter-from, .panel-fade-leave-to {
